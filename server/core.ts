@@ -417,6 +417,9 @@ export async function handleRequest(request: Request, env: ServerEnv): Promise<R
       redirect: 'follow',
     });
 
+    // 完整读取 JSON 文本，确保在当前 try-catch 内部安全完成全部上游网络传输，杜绝悬挂流在外部中止抛错
+    const responseText = await upstreamResponse.text();
+
     const responseHeaders = new Headers();
     for (const [key, value] of upstreamResponse.headers.entries()) {
       const lower = key.toLowerCase();
@@ -424,8 +427,11 @@ export async function handleRequest(request: Request, env: ServerEnv): Promise<R
         responseHeaders.set(key, value);
       }
     }
+    if (!responseHeaders.has('content-type')) {
+      responseHeaders.set('content-type', upstreamResponse.headers.get('content-type') || 'application/json');
+    }
 
-    return new Response(upstreamResponse.body, {
+    return new Response(responseText, {
       status: upstreamResponse.status,
       statusText: upstreamResponse.statusText,
       headers: responseHeaders,

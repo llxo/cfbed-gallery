@@ -69,19 +69,53 @@ export default defineConfig(({ mode }) => {
                 }
               }
 
-              // 流式传输响应体（避免代理大图片时造成本地 Node 进程内存突发缓冲）
+              // 写入响应体（带客户端中断安全保护）
               if (webRes.body) {
                 const reader = webRes.body.getReader();
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) break;
-                  res.write(value);
+                try {
+                  while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (res.writableEnded || res.destroyed) break;
+                    res.write(value);
+                  }
+                  if (!res.writableEnded) {
+                    res.end();
+                  }
+                } catch {
+                  // 客户端或上游已中止连接，安全关闭响应，避免向 Vite 抛出未捕获异常
+                  if (!res.writableEnded) {
+                    res.end();
+                  }
                 }
-                res.end();
               } else {
-                res.end();
+                if (!res.writableEnded) {
+                  res.end();
+                }
               }
-            } catch (err) {
+            } catch (err: any) {
+              // 若为常规网络连接中止、客户端取消或管道断开，静默兜底处理，绝不弹窗打扰开发调试
+              const msg = String(err?.message || err || '');
+              if (
+                msg.includes('terminated') ||
+                msg.includes('aborted') ||
+                msg.includes('ECONNRESET') ||
+                msg.includes('EPIPE')
+              ) {
+                if (!res.headersSent && !res.writableEnded) {
+                  res.statusCode = 499;
+                  res.end();
+                }
+                return;
+              }
+
+              if (!res.headersSent && !res.writableEnded) {
+                res.statusCode = 502;
+                res.setHeader('content-type', 'application/json');
+                res.end(JSON.stringify({ error: msg }));
+                return;
+              }
+
               next(err);
             }
           });
