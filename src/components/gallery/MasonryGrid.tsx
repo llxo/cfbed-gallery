@@ -2,6 +2,7 @@ import React, { useMemo, useEffect, useState, useRef } from 'react';
 import { ImageItem } from '@/types';
 import { PhotoCard } from './PhotoCard';
 import { Image as ImageIcon } from 'lucide-react';
+import { getKnownAspectRatio } from '@/lib/dimension';
 
 import { BackdropResult } from '@/lib/color';
 
@@ -102,7 +103,8 @@ export const MasonryGrid: React.FC<MasonryGridProps> = ({
       }
 
       cols[minColIndex].push(item);
-      const ratio = item.aspectRatio || 1.33;
+      // 优先使用后端宽高比，缺失时读取客户端全局尺寸记忆池，最后才以 1.33 兜底，实现精准无偏列排版
+      const ratio = item.aspectRatio || getKnownAspectRatio(item.id, item.url) || 1.33;
       colHeights[minColIndex] += 1 / ratio;
     });
 

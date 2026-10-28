@@ -1,5 +1,6 @@
 import { BackendFileRecord, BackendListResponse, DirectoryNode, FilterOptions, GalleryMode, ImageItem } from '@/types';
 import { getStoredCdnUrl } from '@/lib/storage';
+import { getKnownAspectRatio, saveKnownDimensions } from '@/lib/dimension';
 
 export class ApiClient {
   private customCdnUrl: string = '';
@@ -97,19 +98,51 @@ export class ApiClient {
       directUrl = baseUrl ? `${baseUrl}/file/${safeId}` : `${safeId}`;
     }
 
+    // 全方位解析各版本图床 API 可能返回的宽高信息（兼容大小写、顶层挂载与字符串格式）
+    const rawW =
+      meta.Width ??
+      meta.width ??
+      meta.ImageWidth ??
+      meta.imageWidth ??
+      (raw as any).Width ??
+      (raw as any).width;
+
+    const rawH =
+      meta.Height ??
+      meta.height ??
+      meta.ImageHeight ??
+      meta.imageHeight ??
+      (raw as any).Height ??
+      (raw as any).height;
+
+    let parsedW = rawW !== undefined && rawW !== null && rawW !== '' ? Number(rawW) : undefined;
+    let parsedH = rawH !== undefined && rawH !== null && rawH !== '' ? Number(rawH) : undefined;
+    if (parsedW !== undefined && (isNaN(parsedW) || parsedW <= 0)) parsedW = undefined;
+    if (parsedH !== undefined && (isNaN(parsedH) || parsedH <= 0)) parsedH = undefined;
+
+    let aspectRatio: number | undefined;
+    if (parsedW && parsedH) {
+      aspectRatio = Number((parsedW / parsedH).toFixed(4));
+      // 只要 API 带有准确宽高，立即写入持久记忆池
+      saveKnownDimensions(id, directUrl, parsedW, parsedH);
+    } else {
+      // 若当前返回缺失，优先从历史尺寸记忆池中光速恢复
+      aspectRatio = getKnownAspectRatio(id, directUrl);
+    }
+
     return {
       id,
       url: directUrl,
-      fileName: meta.FileName || id,
-      fileType: meta.FileType || 'image/jpeg',
-      sizeMB: parseFloat(meta.FileSize || '0'),
-      timestamp: Number(meta.TimeStamp || 0),
+      fileName: meta.FileName || (raw as any).fileName || id,
+      fileType: meta.FileType || (raw as any).fileType || 'image/jpeg',
+      sizeMB: parseFloat(meta.FileSize || (raw as any).fileSize || '0'),
+      timestamp: Number(meta.TimeStamp || (raw as any).timeStamp || 0),
       tags: Array.isArray(meta.Tags) ? meta.Tags : [],
-      directory: meta.Directory || '',
-      channelName: meta.ChannelName,
-      width: meta.Width,
-      height: meta.Height,
-      aspectRatio: meta.Width && meta.Height ? meta.Width / meta.Height : undefined,
+      directory: meta.Directory || (raw as any).directory || '',
+      channelName: meta.ChannelName || (raw as any).channelName,
+      width: parsedW,
+      height: parsedH,
+      aspectRatio,
     };
   }
 

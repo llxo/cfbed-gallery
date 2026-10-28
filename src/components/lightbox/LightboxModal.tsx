@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { ImageItem } from '@/types';
 import { extractImageBackdrop, extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
+import { getKnownAspectRatio } from '@/lib/dimension';
 import { DetailDrawer } from './DetailDrawer';
 import { ThumbnailStrip } from './ThumbnailStrip';
 import {
@@ -112,10 +113,14 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     }
 
     let aspectRatio = 1.33;
+    const knownRatio = getKnownAspectRatio(currentItem?.id, currentItem?.url);
+
     if (imgNaturalW > 0 && imgNaturalH > 0) {
       aspectRatio = imgNaturalW / imgNaturalH;
     } else if (currentItem?.aspectRatio) {
       aspectRatio = currentItem.aspectRatio;
+    } else if (knownRatio) {
+      aspectRatio = knownRatio;
     } else if (isFirstOpenedImage && originRect && originRect.width > 0 && originRect.height > 0) {
       aspectRatio = originRect.width / originRect.height;
     }

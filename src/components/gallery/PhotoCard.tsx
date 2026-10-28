@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { ImageItem } from '@/types';
 import { formatFileSize, formatTimestamp, copyToClipboard } from '@/lib/utils';
 import { extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
+import { getKnownAspectRatio, saveKnownDimensions } from '@/lib/dimension';
 import { Copy, Check, ExternalLink, Tag } from 'lucide-react';
 
 interface PhotoCardProps {
@@ -69,10 +70,13 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
   // 视口可见性：超出视口 1000px 范围后为 false，触发内部 <img> 卸载
   const [isInViewport, setIsInViewport] = useState<boolean>(true);
 
-  // 宽高比精准锁定：优先使用元数据，缺失时通过首次加载测量锁定，杜绝 CLS 布局抖动
-  const [aspectRatio, setAspectRatio] = useState<number | undefined>(
-    item.aspectRatio || (item.width && item.height ? item.width / item.height : undefined)
-  );
+  // 宽高比精准锁定：优先 API 元数据，次优先尺寸记忆池，缺失时为 undefined
+  const initialRatio =
+    item.aspectRatio ||
+    (item.width && item.height ? item.width / item.height : undefined) ||
+    getKnownAspectRatio(item.id, item.url);
+
+  const [aspectRatio, setAspectRatio] = useState<number | undefined>(initialRatio);
 
   const [loaded, setLoaded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -102,10 +106,12 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
       setLoaded(false);
       setError(false);
       const initialAspect =
-        item.aspectRatio || (item.width && item.height ? item.width / item.height : undefined);
+        item.aspectRatio ||
+        (item.width && item.height ? item.width / item.height : undefined) ||
+        getKnownAspectRatio(item.id, item.url);
       setAspectRatio(initialAspect);
     }
-  }, [item.id, item.aspectRatio, item.width, item.height]);
+  }, [item.id, item.url, item.aspectRatio, item.width, item.height]);
 
   // 缓存自愈机制：检查图片 DOM 是否早已完成加载（complete），彻底解决浏览器缓存命中时不触发合成 onLoad 导致的永久骨架屏遮挡
   useEffect(() => {
@@ -113,12 +119,12 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
       setLoaded(true);
-      const realAspect = img.naturalWidth / img.naturalHeight;
+      const realAspect = saveKnownDimensions(item.id, item.url, img.naturalWidth, img.naturalHeight);
       if (!aspectRatio || Math.abs(aspectRatio - realAspect) > 0.05) {
         setAspectRatio(realAspect);
       }
     }
-  }, [isInViewport, item.url, aspectRatio]);
+  }, [isInViewport, item.id, item.url, aspectRatio]);
 
   // 超时安全兜底：针对年久失修、弱网或无合成事件触发的图片，2.5s 后强制掀开骨架屏遮罩，露出真实图片
   useEffect(() => {
@@ -128,19 +134,20 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
       if (img) {
         setLoaded(true);
         if (img.naturalWidth > 0 && !aspectRatio) {
-          setAspectRatio(img.naturalWidth / img.naturalHeight);
+          const realAspect = saveKnownDimensions(item.id, item.url, img.naturalWidth, img.naturalHeight);
+          setAspectRatio(realAspect);
         }
       }
     }, 2500);
     return () => clearTimeout(timer);
-  }, [loaded, error, isInViewport, aspectRatio]);
+  }, [loaded, error, isInViewport, item.id, item.url, aspectRatio]);
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     setLoaded(true);
     const img = e.currentTarget;
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-      const realAspect = img.naturalWidth / img.naturalHeight;
-      // 若原先无元数据，或元数据与真实图片比例偏差较大时，修正为真实天然比例
+      const realAspect = saveKnownDimensions(item.id, item.url, img.naturalWidth, img.naturalHeight);
+      // 若原先无元数据，或元数据与真实图片比例偏差较大时，修正为真实天然比例并写入持久化记忆池
       if (!aspectRatio || Math.abs(aspectRatio - realAspect) > 0.05) {
         setAspectRatio(realAspect);
       }
@@ -199,8 +206,9 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
             imgRef.current = el;
             if (el && el.complete && el.naturalWidth > 0 && !loaded) {
               setLoaded(true);
-              if (!aspectRatio) {
-                setAspectRatio(el.naturalWidth / el.naturalHeight);
+              const realAspect = saveKnownDimensions(item.id, item.url, el.naturalWidth, el.naturalHeight);
+              if (!aspectRatio || Math.abs(aspectRatio - realAspect) > 0.05) {
+                setAspectRatio(realAspect);
               }
             }
           }}
