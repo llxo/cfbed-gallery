@@ -14,8 +14,8 @@ interface PhotoCardProps {
   ) => void;
 }
 
-// 模块级单例 IntersectionObserver：执行视口动态卸载（DOM Recycling）
-// 视口上下保留 1000px 缓冲，超出缓冲的离屏卡片自动卸载 <img> 标签以释放解码位图显存与 RAM
+// 模块级单例 IntersectionObserver：执行视口动态装载与超远距离卸载（DOM Recycling）
+// 视口上下保留 2000px 均衡缓冲（约 2 屏），兼顾内存占用与回滚体验
 type ObserverCallback = (isIntersecting: boolean) => void;
 const observerCallbacks = new Map<Element, ObserverCallback>();
 
@@ -36,7 +36,7 @@ function getSharedObserver(): IntersectionObserver | null {
         }
       },
       {
-        rootMargin: '1000px 0px 1000px 0px',
+        rootMargin: '2000px 0px 2000px 0px',
         threshold: 0,
       }
     );

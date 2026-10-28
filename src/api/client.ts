@@ -128,7 +128,7 @@ export class ApiClient {
     totalCount: number;
     hasMore: boolean;
   }> {
-    const { start = 0, count = 50, filters = {}, mode = 'admin' } = params;
+    const { start = 0, count = 100, filters = {}, mode = 'admin' } = params;
     const query = new URLSearchParams();
 
     query.set('start', String(start));

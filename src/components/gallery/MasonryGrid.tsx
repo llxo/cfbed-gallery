@@ -69,7 +69,7 @@ export const MasonryGrid: React.FC<MasonryGridProps> = ({
         }
       },
       {
-        rootMargin: '600px', // 提前 600px 预加载，体验极致顺滑
+        rootMargin: '1600px', // 提前 1600px（约 1.5 屏）静默预加载下一批次，消除触底停顿割裂感
         threshold: 0,
       }
     );

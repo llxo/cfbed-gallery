@@ -73,7 +73,8 @@ export default function App() {
   const [initialBackdrop, setInitialBackdrop] = useState<BackdropResult | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
-  const PAGE_SIZE = 50;
+  // 单页分页批次：提升至 100 张，单批覆盖桌面端 12~15 行瀑布流，大幅消除频繁分页的等待割裂感
+  const PAGE_SIZE = 100;
 
   // 初始化：向服务端发起安全会话探测并同步图床真实基地址
   useEffect(() => {
