@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient } from '@/api/client';
 import { getServerStatus } from '@/lib/storage';
 import { DirectoryNode, GalleryMode, ImageItem, NO_FOLDER_DIR } from '@/types';
@@ -73,8 +73,11 @@ export default function App() {
   const [initialBackdrop, setInitialBackdrop] = useState<BackdropResult | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
-  // 单页分页批次：提升至 100 张，单批覆盖桌面端 12~15 行瀑布流，大幅消除频繁分页的等待割裂感
+  // 单页分页批次：100 张
   const PAGE_SIZE = 100;
+
+  // 后台自驱动数据汇流控制器（Afilmory 级无感长卷核心）
+  const ingestionAbortRef = useRef<AbortController | null>(null);
 
   // 初始化：向服务端发起安全会话探测并同步图床真实基地址
   useEffect(() => {
@@ -92,10 +95,83 @@ export default function App() {
     };
   }, []);
 
+  // 后台自驱动静默全量汇流管道（首屏秒开后，自动连续拉齐当前目录下所有照片元数据，彻底杜绝翻页停顿与割裂感）
+  const startBackgroundIngestion = useCallback(
+    async (
+      initialOffset: number,
+      targetDir: string,
+      targetSearch: string,
+      targetRecursive: boolean,
+      signal: AbortSignal
+    ) => {
+      let offset = initialOffset;
+
+      while (!signal.aborted) {
+        try {
+          const isNoFolder = targetDir === NO_FOLDER_DIR;
+          const queryDir = isNoFolder ? '' : targetDir;
+          const queryRecursive = isNoFolder ? false : targetRecursive;
+
+          const res = await apiClient.fetchImages({
+            start: offset,
+            count: PAGE_SIZE,
+            filters: {
+              dir: queryDir,
+              search: targetSearch.trim(),
+              recursive: queryRecursive,
+            },
+            mode,
+          });
+
+          if (signal.aborted) break;
+
+          let fetchedItems = res.items;
+          if (isNoFolder) {
+            fetchedItems = fetchedItems.filter(
+              (item) => !item.directory || item.directory === '' || item.directory === '/'
+            );
+          }
+
+          if (fetchedItems.length === 0) break;
+
+          setItems((prev) => {
+            const existing = new Set(prev.map((i) => i.id));
+            const fresh = fetchedItems.filter((i) => !existing.has(i.id));
+            return fresh.length > 0 ? [...prev, ...fresh] : prev;
+          });
+
+          setTotalCount(res.totalCount);
+          setHasMore(res.hasMore);
+          offset += fetchedItems.length;
+
+          if (!res.hasMore) {
+            break;
+          }
+
+          // 保持极小安全间隔（60ms），平滑吞吐，避免瞬时占满单域名网络管道
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        } catch {
+          // 静默吞吐中断（如切换目录或网络抖动），退出管道，由前台安全保底
+          break;
+        }
+      }
+    },
+    [mode]
+  );
+
   // 加载图片数据
   const loadImages = useCallback(
     async (isInitial = true, offset = 0, targetDir = currentDir) => {
+      let currentSignal: AbortSignal | null = null;
+
       if (isInitial) {
+        if (ingestionAbortRef.current) {
+          ingestionAbortRef.current.abort();
+        }
+        const controller = new AbortController();
+        ingestionAbortRef.current = controller;
+        currentSignal = controller.signal;
+
         setLoading(true);
         setError(null);
       } else {
@@ -152,6 +228,17 @@ export default function App() {
         setTotalCount(res.totalCount);
         setHasMore(res.hasMore);
 
+        // 首屏秒出后，自启动后台静默汇流管道：在用户刚浏览前几张时，后台自动把全集照片元数据拉齐
+        if (isInitial && res.hasMore && currentSignal) {
+          startBackgroundIngestion(
+            fetchedItems.length,
+            targetDir,
+            search,
+            recursive,
+            currentSignal
+          );
+        }
+
         // 访客模式白名单目录自动容错：
         // 若请求根目录时为空且后端限定了开放子目录，自动平滑切入首个可用开放目录
         if (
@@ -195,7 +282,7 @@ export default function App() {
         setLoadingMore(false);
       }
     },
-    [currentDir, search, recursive, mode]
+    [currentDir, search, recursive, mode, startBackgroundIngestion]
   );
 
   // 管理员解锁后预取目录树

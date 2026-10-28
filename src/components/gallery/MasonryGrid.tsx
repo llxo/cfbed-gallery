@@ -1,7 +1,7 @@
 import React, { useMemo, useEffect, useState, useRef } from 'react';
 import { ImageItem } from '@/types';
 import { PhotoCard } from './PhotoCard';
-import { Image as ImageIcon, Loader2 } from 'lucide-react';
+import { Image as ImageIcon } from 'lucide-react';
 
 import { BackdropResult } from '@/lib/color';
 
@@ -157,21 +157,14 @@ export const MasonryGrid: React.FC<MasonryGridProps> = ({
         ))}
       </div>
 
-      {/* 无限滚动哨兵与加载提示 */}
+      {/* Afilmory 风格极简底注：后台静默全量汇流，无需任何打断性的“加载中”割裂提示 */}
       <div
         ref={sentinelRef}
-        className="flex w-full justify-center py-8 select-none"
+        className="flex w-full justify-center py-12 select-none"
       >
-        {loadingMore && (
-          <div className="flex items-center gap-2 rounded-full border border-white/10 bg-black/60 px-4 py-1.5 text-xs text-white/60 backdrop-blur-md">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-white/70" />
-            <span>加载更多中...</span>
-          </div>
-        )}
-
         {!hasMore && items.length > 0 && (
-          <div className="text-[11px] text-white/30">
-            共 {items.length} 张照片，已全部呈现
+          <div className="text-[11px] font-mono tracking-wider text-white/25">
+            {items.length} PHOTOS
           </div>
         )}
       </div>
