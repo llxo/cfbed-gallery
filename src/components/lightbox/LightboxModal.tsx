@@ -263,33 +263,48 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     handleResetZoom();
   }, [currentIndex, isOpen, handleResetZoom]);
 
+  // 追踪当前流光背景归属的照片 ID 与活跃缓冲区引用，防止同一照片重复提取及依赖环死锁打架
+  const currentBackdropPhotoIdRef = useRef<string | null>(null);
+  const activeBufferRef = useRef<'A' | 'B'>('A');
+  activeBufferRef.current = activeBuffer;
+
   // 1:1 对齐 Afilmory 的低频流光背景抽取与双缓冲交叉溶解
   useEffect(() => {
     if (!isOpen || !currentItem) {
       if (!isOpen) {
+        currentBackdropPhotoIdRef.current = null;
         isFirstRender.current = true;
       }
       return;
     }
+
+    // 若当前照片已经提取注入过流光背景，直接跳过，防止任何重复切换或震荡打架
+    if (currentBackdropPhotoIdRef.current === currentItem.id) {
+      return;
+    }
+
     let isCancelled = false;
 
     const updateBuffer = (res: BackdropResult) => {
       if (isCancelled) return;
+      currentBackdropPhotoIdRef.current = currentItem.id;
       setAccentRgb(res.accentRgb);
       setAccentHex(res.accentHex);
 
       if (isFirstRender.current) {
         setBufferA(res.backdropUrl);
         setActiveBuffer('A');
+        activeBufferRef.current = 'A';
         isFirstRender.current = false;
       } else {
-        if (activeBuffer === 'A') {
+        const nextBuffer = activeBufferRef.current === 'A' ? 'B' : 'A';
+        if (nextBuffer === 'B') {
           setBufferB(res.backdropUrl);
-          setActiveBuffer('B');
         } else {
           setBufferA(res.backdropUrl);
-          setActiveBuffer('A');
         }
+        setActiveBuffer(nextBuffer);
+        activeBufferRef.current = nextBuffer;
       }
     };
 
@@ -317,7 +332,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [isOpen, currentIndex, currentItem?.id, currentItem?.url, initialBackdrop, activeBuffer]);
+  }, [isOpen, currentIndex, currentItem?.id, currentItem?.url, initialBackdrop]);
 
   const handlePrevious = useCallback(() => {
     if (currentIndex > 0) {
