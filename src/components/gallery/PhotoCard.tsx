@@ -64,6 +64,7 @@ function unobserveCard(el: Element) {
 
 export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
   const cardRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   // 视口可见性：超出视口 1000px 范围后为 false，触发内部 <img> 卸载
   const [isInViewport, setIsInViewport] = useState<boolean>(true);
@@ -76,6 +77,9 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
   const [loaded, setLoaded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(false);
+
+  // 追踪上一次的照片 ID，只有照片真正替换时才重置加载态
+  const currentPhotoIdRef = useRef(item.id);
 
   // 监听卡片进入/移出视口缓冲（1000px）
   useEffect(() => {
@@ -91,15 +95,45 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
     };
   }, []);
 
-  // 当 item 变化时彻底重置状态，杜绝残留上一张图片的比例缓存
+  // 只有当 item.id 真正切换成不同照片时才重置加载与比例，杜绝重渲染或分页加载时误重置 loaded 导致被骨架屏遮挡
   useEffect(() => {
-    setLoaded(false);
-    setError(false);
-    // 无论当前 item 是否自带宽高元数据，都必须彻底重设，严禁保留上一张图片的 aspectRatio！
-    const initialAspect =
-      item.aspectRatio || (item.width && item.height ? item.width / item.height : undefined);
-    setAspectRatio(initialAspect);
-  }, [item.id, item.url, item.aspectRatio, item.width, item.height]);
+    if (currentPhotoIdRef.current !== item.id) {
+      currentPhotoIdRef.current = item.id;
+      setLoaded(false);
+      setError(false);
+      const initialAspect =
+        item.aspectRatio || (item.width && item.height ? item.width / item.height : undefined);
+      setAspectRatio(initialAspect);
+    }
+  }, [item.id, item.aspectRatio, item.width, item.height]);
+
+  // 缓存自愈机制：检查图片 DOM 是否早已完成加载（complete），彻底解决浏览器缓存命中时不触发合成 onLoad 导致的永久骨架屏遮挡
+  useEffect(() => {
+    if (!isInViewport) return;
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoaded(true);
+      const realAspect = img.naturalWidth / img.naturalHeight;
+      if (!aspectRatio || Math.abs(aspectRatio - realAspect) > 0.05) {
+        setAspectRatio(realAspect);
+      }
+    }
+  }, [isInViewport, item.url, aspectRatio]);
+
+  // 超时安全兜底：针对年久失修、弱网或无合成事件触发的图片，2.5s 后强制掀开骨架屏遮罩，露出真实图片
+  useEffect(() => {
+    if (loaded || error || !isInViewport) return;
+    const timer = setTimeout(() => {
+      const img = imgRef.current;
+      if (img) {
+        setLoaded(true);
+        if (img.naturalWidth > 0 && !aspectRatio) {
+          setAspectRatio(img.naturalWidth / img.naturalHeight);
+        }
+      }
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [loaded, error, isInViewport, aspectRatio]);
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     setLoaded(true);
@@ -161,9 +195,17 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
       {/* 真实图片：仅在视口上下 1000px 缓冲内挂载，滚出缓冲后卸载，彻底释放解码位图显存 */}
       {isInViewport && !error && (
         <img
+          ref={(el) => {
+            imgRef.current = el;
+            if (el && el.complete && el.naturalWidth > 0 && !loaded) {
+              setLoaded(true);
+              if (!aspectRatio) {
+                setAspectRatio(el.naturalWidth / el.naturalHeight);
+              }
+            }
+          }}
           src={item.url}
           alt={item.fileName}
-          crossOrigin="anonymous"
           loading="lazy"
           decoding="async"
           onLoad={handleImageLoad}
