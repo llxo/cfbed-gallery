@@ -79,19 +79,44 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     setIsWheelZooming(false);
   }, []);
 
-  // 1:1 ContainedImageFrame 目标居中几何矩形计算
+  // 记录初次打开预览时的初始图片索引，确保仅在展开动效中使用传入的 originRect/originMetrics
+  // 一旦在灯箱中切换上一张/下一张，绝不跨图污染比例，彻底杜绝拉伸
+  const initialOpenIndexRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      if (initialOpenIndexRef.current === null) {
+        initialOpenIndexRef.current = currentIndex;
+      }
+    } else {
+      initialOpenIndexRef.current = null;
+    }
+  }, [isOpen, currentIndex]);
+
+  // 1:1 ContainedImageFrame 目标居中几何矩形计算（严格隔离各图片比例）
   const targetFrame = useMemo(() => {
     const stageWidth = window.innerWidth;
     const stripHeight = window.innerWidth < 640 ? 48 : 64;
     const stageHeight = Math.max(0, window.innerHeight - stripHeight);
 
-    const imgNaturalW = originMetrics?.naturalWidth || currentItem?.width || 0;
-    const imgNaturalH = originMetrics?.naturalHeight || currentItem?.height || 0;
+    const isFirstOpenedImage =
+      initialOpenIndexRef.current === null || initialOpenIndexRef.current === currentIndex;
+
+    let imgNaturalW = currentItem?.width || 0;
+    let imgNaturalH = currentItem?.height || 0;
+
+    // 仅当查看的是初次点击的那张图片时，才使用当时捕获的 originMetrics
+    if (isFirstOpenedImage && originMetrics?.naturalWidth && originMetrics?.naturalHeight) {
+      imgNaturalW = originMetrics.naturalWidth;
+      imgNaturalH = originMetrics.naturalHeight;
+    }
 
     let aspectRatio = 1.33;
     if (imgNaturalW > 0 && imgNaturalH > 0) {
       aspectRatio = imgNaturalW / imgNaturalH;
-    } else if (originRect && originRect.width > 0 && originRect.height > 0) {
+    } else if (currentItem?.aspectRatio) {
+      aspectRatio = currentItem.aspectRatio;
+    } else if (isFirstOpenedImage && originRect && originRect.width > 0 && originRect.height > 0) {
       aspectRatio = originRect.width / originRect.height;
     }
 
@@ -114,7 +139,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     const top = (stageHeight - height) / 2;
 
     return { width, height, left, top, aspectRatio };
-  }, [currentItem, originMetrics, originRect]);
+  }, [currentItem, originMetrics, originRect, currentIndex]);
 
   // 单图 GPU FLIP 硬件级动画状态：'opening' | 'open' | 'closing'
   const [transitionPhase, setTransitionPhase] = useState<'opening' | 'open' | 'closing'>('opening');

@@ -91,22 +91,24 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
     };
   }, []);
 
-  // 当 item 变化时重置状态
+  // 当 item 变化时彻底重置状态，杜绝残留上一张图片的比例缓存
   useEffect(() => {
     setLoaded(false);
     setError(false);
-    if (item.aspectRatio || (item.width && item.height)) {
-      setAspectRatio(item.aspectRatio || (item.width && item.height ? item.width / item.height : undefined));
-    }
+    // 无论当前 item 是否自带宽高元数据，都必须彻底重设，严禁保留上一张图片的 aspectRatio！
+    const initialAspect =
+      item.aspectRatio || (item.width && item.height ? item.width / item.height : undefined);
+    setAspectRatio(initialAspect);
   }, [item.id, item.url, item.aspectRatio, item.width, item.height]);
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     setLoaded(true);
-    // 若原先无宽高元数据，首次加载成功后锁定测量的宽高比，避免后续卸载与滚回时抖动
-    if (!aspectRatio) {
-      const img = e.currentTarget;
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        setAspectRatio(img.naturalWidth / img.naturalHeight);
+    const img = e.currentTarget;
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const realAspect = img.naturalWidth / img.naturalHeight;
+      // 若原先无元数据，或元数据与真实图片比例偏差较大时，修正为真实天然比例
+      if (!aspectRatio || Math.abs(aspectRatio - realAspect) > 0.05) {
+        setAspectRatio(realAspect);
       }
     }
   };
