@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Download,
   Layers,
+  Link2,
 } from 'lucide-react';
 
 interface DetailDrawerProps {
@@ -85,21 +86,16 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
         onClick={onClose}
       />
 
-      {/* 
-        Afilmory 1:1 原版高透光毛玻璃全高侧边栏：
-        - 纯正全高（Full-Height）：从屏幕最顶端直达最底端（h-full h-screen top-0 bottom-0 inset-y-0）
-        - 高通透度材质（High-Translucency Frosted Glass）：底层色彩流光自然折射穿透
-        - 单页整合（Unified Single Page）：基本信息、标签、外链格式一屏全览，无需二次切换
-      */}
+      {/* 统一黑曜石毛玻璃全高侧边栏 */}
       <aside
         style={{
           boxShadow:
-            '0 0 40px rgba(0, 0, 0, 0.5), inset 1px 0 0 rgba(255, 255, 255, 0.12), -1px 0 0 rgba(255, 255, 255, 0.05)',
+            '-16px 0 48px rgba(0, 0, 0, 0.65), inset 1px 0 0 rgba(255, 255, 255, 0.08)',
         }}
         className={`
           fixed md:relative z-50 flex flex-col text-[#f4f4f5] select-text
           inset-y-0 right-0 h-full h-screen max-h-screen shrink-0
-          border-l border-white/15
+          border-l border-white/12
           transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]
           ${
             isOpen
@@ -108,52 +104,60 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
           }
         `}
       >
-        {/* 独立毛玻璃背景层：与文字内容隔离，避免合成层亚像素发虚 */}
+        {/* 独立毛玻璃背景层：与 SettingsModal 保持一致的沉稳黑曜石基底 */}
         {isOpen && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 backdrop-blur-2xl"
             style={{
               backgroundImage:
-                'linear-gradient(155deg, rgba(32, 32, 38, 0.48) 0%, rgba(16, 16, 20, 0.65) 100%)',
+                'linear-gradient(155deg, rgba(24, 24, 29, 0.88) 0%, rgba(12, 12, 16, 0.94) 100%)',
             }}
           />
         )}
 
-        {/* 内部固定宽度包装层（收起时不渲染内部重型 DOM，切图零负担） */}
+        {/* 内部固定宽度包装层（收起时不渲染内部重型 DOM） */}
         {isOpen && meta && (
         <div className="relative z-10 flex flex-col h-full w-full min-w-[21rem] overflow-hidden">
-          {/* Afilmory 官方 Inner Glow 内部高光层 */}
+          {/* 低饱和主题高光层（克制渲染，不掩盖文字对比度） */}
           <div
+            aria-hidden="true"
             className="pointer-events-none absolute inset-0 z-0"
             style={{
-              background: `linear-gradient(135deg, rgba(255, 255, 255, 0.12) 0%, rgba(${accentRgb}, 0.12) 30%, transparent 70%, rgba(255, 255, 255, 0.02) 100%)`,
+              background: `linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(${accentRgb}, 0.06) 32%, transparent 70%)`,
             }}
           />
 
-          {/* 专属流动色彩光晕（Ambient Flow Orb）：右上角柔和呼吸 */}
+          {/* 柔和环境光晕 */}
           <div
-            className="pointer-events-none absolute -top-16 -right-16 size-64 rounded-full blur-3xl opacity-30 transition-colors duration-700 ease-out"
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-20 -right-20 size-56 rounded-full blur-3xl opacity-[0.14] transition-colors duration-700 ease-out"
             style={{
               background: `radial-gradient(circle, rgb(${accentRgb}) 0%, transparent 70%)`,
             }}
           />
 
-          {/* 顶部标题与控制栏 */}
-          <div className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4 select-none">
-            {/* 标题徽标 */}
-            <div className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-white border border-white/10 shadow-xs">
-              <Info className="size-3.5 text-white/90" strokeWidth={1.5} />
-              <span>照片详情与外链</span>
+          {/* 顶部标题与控制栏（与设置弹窗对齐） */}
+          <div className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-5 select-none">
+            <div className="flex items-center gap-2.5">
+              <span
+                className="size-2 rounded-full transition-colors duration-500"
+                style={{
+                  backgroundColor: `rgb(${accentRgb})`,
+                  boxShadow: `0 0 8px rgba(${accentRgb}, 0.75)`,
+                }}
+              />
+              <h2 className="text-[15px] leading-5 font-semibold tracking-tight text-white">
+                照片详情
+              </h2>
             </div>
 
-            {/* 右侧操作按钮群 */}
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => window.open(fullUrl, '_blank')}
                 title="在新标签页打开原图"
-                className="flex size-8 items-center justify-center rounded-lg text-white/70 transition-colors duration-150 hover:bg-white/10 hover:text-white"
+                className="flex size-7 items-center justify-center rounded-lg text-white/60 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <ExternalLink className="size-4" strokeWidth={1.5} />
               </button>
@@ -161,47 +165,53 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
               <button
                 type="button"
                 onClick={onClose}
-                title="收起详细信息 (I)"
-                className="flex size-8 items-center justify-center rounded-lg text-white/70 transition-colors duration-150 hover:bg-white/10 hover:text-white"
+                title="收起详情 (I)"
+                aria-label="收起详情"
+                className="flex size-7 items-center justify-center rounded-lg text-white/60 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <PanelRightClose className="size-4" strokeWidth={1.5} />
               </button>
             </div>
           </div>
 
-          {/* 抽屉核心滚动内容区：信息与外链一页整合贯通 */}
-          <div className="relative z-10 flex-1 min-h-0 overflow-y-auto p-4 space-y-6 text-xs">
-            {/* 1. 基本参数区块：Afilmory 两端对齐工整清单 */}
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="text-[11px] font-semibold text-white/60 tracking-wider uppercase">
-                  基本信息
-                </h4>
+          {/* 抽屉核心滚动内容区 */}
+          <div className="relative z-10 flex-1 min-h-0 overflow-y-auto p-4 space-y-3.5 text-xs leading-5">
+            {/* 1. 基本参数卡片 */}
+            <section className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[13px] leading-5 font-medium text-white/95">
+                  <Info className="size-3.5 text-zinc-400" />
+                  <span>基本信息</span>
+                </div>
                 {item.channelName && (
-                  <span className="inline-flex items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-[10px] font-mono text-white/80 border border-white/10">
-                    <Layers className="size-2.5" />
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[11px] leading-4 font-mono text-zinc-300">
+                    <Layers className="size-3 text-zinc-400" />
                     {item.channelName.toUpperCase()}
                   </span>
                 )}
               </div>
 
-              <div className="space-y-2.5 text-xs">
+              <div className="space-y-2.5 border-t border-white/8 pt-3 text-xs leading-5">
                 {/* 文件名 */}
                 <div className="flex justify-between items-center gap-3">
-                  <span className="text-white/60 shrink-0">文件名</span>
+                  <span className="text-zinc-400 shrink-0">文件名</span>
                   <span
-                    className="truncate font-mono text-white text-right font-medium hover:text-white/80 cursor-pointer select-all"
+                    className="truncate font-mono text-zinc-100 text-right hover:text-white cursor-pointer select-all"
                     title={item.fileName}
                     onClick={() => handleCopy(item.fileName, 'fileName')}
                   >
-                    {item.fileName}
+                    {copiedKey === 'fileName' ? (
+                      <span className="text-emerald-400">已复制文件名</span>
+                    ) : (
+                      item.fileName
+                    )}
                   </span>
                 </div>
 
                 {/* 格式 */}
                 <div className="flex justify-between items-center gap-3">
-                  <span className="text-white/60 shrink-0">格式</span>
-                  <span className="font-mono text-white text-right font-medium">
+                  <span className="text-zinc-400 shrink-0">格式</span>
+                  <span className="font-mono text-zinc-100 text-right">
                     {formatExt}
                   </span>
                 </div>
@@ -209,8 +219,8 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
                 {/* 尺寸分辨率 */}
                 {item.width && item.height && (
                   <div className="flex justify-between items-center gap-3">
-                    <span className="text-white/60 shrink-0">尺寸分辨率</span>
-                    <span className="font-mono text-white text-right font-medium tabular-nums">
+                    <span className="text-zinc-400 shrink-0">分辨率</span>
+                    <span className="font-mono text-zinc-100 text-right tabular-nums">
                       {item.width} × {item.height}
                     </span>
                   </div>
@@ -219,8 +229,8 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
                 {/* 画面比例 */}
                 {aspectRatioStr && (
                   <div className="flex justify-between items-center gap-3">
-                    <span className="text-white/60 shrink-0">画面比例</span>
-                    <span className="font-mono text-white text-right font-medium tabular-nums">
+                    <span className="text-zinc-400 shrink-0">比例</span>
+                    <span className="font-mono text-zinc-100 text-right tabular-nums">
                       {aspectRatioStr}
                     </span>
                   </div>
@@ -229,8 +239,8 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
                 {/* 像素 */}
                 {megaPixels && (
                   <div className="flex justify-between items-center gap-3">
-                    <span className="text-white/60 shrink-0">像素</span>
-                    <span className="font-mono text-white text-right font-medium tabular-nums">
+                    <span className="text-zinc-400 shrink-0">像素</span>
+                    <span className="font-mono text-zinc-100 text-right tabular-nums">
                       {megaPixels}
                     </span>
                   </div>
@@ -238,16 +248,16 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
 
                 {/* 文件大小 */}
                 <div className="flex justify-between items-center gap-3">
-                  <span className="text-white/60 shrink-0">文件大小</span>
-                  <span className="font-mono text-white text-right font-medium tabular-nums">
+                  <span className="text-zinc-400 shrink-0">大小</span>
+                  <span className="font-mono text-zinc-100 text-right tabular-nums">
                     {formatFileSize(item.sizeMB)}
                   </span>
                 </div>
 
                 {/* 上传时间 */}
                 <div className="flex justify-between items-center gap-3">
-                  <span className="text-white/60 shrink-0">上传时间</span>
-                  <span className="font-mono text-white text-right font-medium tabular-nums">
+                  <span className="text-zinc-400 shrink-0">上传时间</span>
+                  <span className="font-mono text-zinc-100 text-right tabular-nums">
                     {fullDate}
                   </span>
                 </div>
@@ -255,8 +265,8 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
                 {/* 存储目录 */}
                 {item.directory && (
                   <div className="flex justify-between items-center gap-3">
-                    <span className="text-white/60 shrink-0">所属目录</span>
-                    <span className="font-mono text-white text-right font-medium truncate max-w-[12rem]">
+                    <span className="text-zinc-400 shrink-0">所属目录</span>
+                    <span className="font-mono text-zinc-100 text-right truncate max-w-[12rem]" title={item.directory}>
                       {item.directory}
                     </span>
                   </div>
@@ -264,19 +274,19 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
               </div>
             </section>
 
-            {/* 2. 标签区块 */}
+            {/* 2. 标签卡片 */}
             {item.tags && item.tags.length > 0 && (
-              <section className="space-y-2.5">
-                <h4 className="text-[11px] font-semibold text-white/60 tracking-wider uppercase">
-                  标签
-                </h4>
-                <div className="flex flex-wrap gap-1.5">
+              <section className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-3">
+                <div className="flex items-center gap-2 text-[13px] leading-5 font-medium text-white/95">
+                  <Tag className="size-3.5 text-zinc-400" />
+                  <span>标签</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 border-t border-white/8 pt-3">
                   {item.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="inline-flex items-center gap-1 rounded-md bg-white/10 border border-white/10 px-2.5 py-1 text-xs text-white/90 hover:bg-white/20 transition-colors"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1 text-xs leading-4 text-zinc-200"
                     >
-                      <Tag className="size-3 opacity-60 text-white" strokeWidth={1.5} />
                       <span>{tag}</span>
                     </span>
                   ))}
@@ -284,150 +294,104 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
               </section>
             )}
 
-            {/* 3. 外链与引用格式区块（直接无缝承接在信息下方） */}
-            <section className="space-y-3 pt-2 border-t border-white/10 select-none">
-              <h4 className="text-[11px] font-semibold text-white/60 tracking-wider uppercase">
-                外链与引用代码
-              </h4>
-
-              <div className="space-y-2.5">
-                {/* 直链 URL */}
-                <div className="rounded-xl bg-white/[0.06] p-2.5 border border-white/10 hover:border-white/20 transition-all space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-white/80 tracking-wider">
-                      图片直链 (URL)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(fullUrl, 'url')}
-                      className="flex items-center gap-1 rounded bg-white/15 px-2.5 py-1 text-xs text-white hover:bg-white/25 transition-colors border border-white/10 shadow-xs"
-                    >
-                      {copiedKey === 'url' ? (
-                        <Check className="size-3 text-emerald-400" strokeWidth={1.5} />
-                      ) : (
-                        <Copy className="size-3" strokeWidth={1.5} />
-                      )}
-                      <span>{copiedKey === 'url' ? '已复制' : '复制'}</span>
-                    </button>
-                  </div>
-                  <div className="rounded-md bg-black/40 p-2 border border-white/5">
-                    <span className="break-all font-mono text-[11px] text-white/90 select-all leading-relaxed">
-                      {fullUrl}
-                    </span>
-                  </div>
+            {/* 3. 外链与引用格式卡片 */}
+            <section className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-3 select-none">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[13px] leading-5 font-medium text-white/95">
+                  <Link2 className="size-3.5 text-zinc-400" />
+                  <span>图片直链</span>
                 </div>
-
-                {/* Markdown */}
-                <div className="rounded-xl bg-white/[0.06] p-2.5 border border-white/10 hover:border-white/20 transition-all space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-white/80 tracking-wider">
-                      Markdown
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(markdownLink, 'md')}
-                      className="flex items-center gap-1 rounded bg-white/15 px-2.5 py-1 text-xs text-white hover:bg-white/25 transition-colors border border-white/10 shadow-xs"
-                    >
-                      {copiedKey === 'md' ? (
-                        <Check className="size-3 text-emerald-400" strokeWidth={1.5} />
-                      ) : (
-                        <Copy className="size-3" strokeWidth={1.5} />
-                      )}
-                      <span>{copiedKey === 'md' ? '已复制' : '复制'}</span>
-                    </button>
-                  </div>
-                  <div className="rounded-md bg-black/40 p-2 border border-white/5">
-                    <span className="break-all font-mono text-[11px] text-white/90 select-all leading-relaxed">
-                      {markdownLink}
-                    </span>
-                  </div>
-                </div>
-
-                {/* HTML */}
-                <div className="rounded-xl bg-white/[0.06] p-2.5 border border-white/10 hover:border-white/20 transition-all space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-white/80 tracking-wider">
-                      HTML
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(htmlLink, 'html')}
-                      className="flex items-center gap-1 rounded bg-white/15 px-2.5 py-1 text-xs text-white hover:bg-white/25 transition-colors border border-white/10 shadow-xs"
-                    >
-                      {copiedKey === 'html' ? (
-                        <Check className="size-3 text-emerald-400" strokeWidth={1.5} />
-                      ) : (
-                        <Copy className="size-3" strokeWidth={1.5} />
-                      )}
-                      <span>{copiedKey === 'html' ? '已复制' : '复制'}</span>
-                    </button>
-                  </div>
-                  <div className="rounded-md bg-black/40 p-2 border border-white/5">
-                    <span className="break-all font-mono text-[11px] text-white/90 select-all leading-relaxed">
-                      {htmlLink}
-                    </span>
-                  </div>
-                </div>
-
-                {/* BBCode */}
-                <div className="rounded-xl bg-white/[0.06] p-2.5 border border-white/10 hover:border-white/20 transition-all space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-white/80 tracking-wider">
-                      BBCode
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(bbcodeLink, 'bb')}
-                      className="flex items-center gap-1 rounded bg-white/15 px-2.5 py-1 text-xs text-white hover:bg-white/25 transition-colors border border-white/10 shadow-xs"
-                    >
-                      {copiedKey === 'bb' ? (
-                        <Check className="size-3 text-emerald-400" strokeWidth={1.5} />
-                      ) : (
-                        <Copy className="size-3" strokeWidth={1.5} />
-                      )}
-                      <span>{copiedKey === 'bb' ? '已复制' : '复制'}</span>
-                    </button>
-                  </div>
-                  <div className="rounded-md bg-black/40 p-2 border border-white/5">
-                    <span className="break-all font-mono text-[11px] text-white/90 select-all leading-relaxed">
-                      {bbcodeLink}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* 4. 快捷操作区 */}
-            <section className="space-y-2.5 pt-2 border-t border-white/10 select-none">
-              <h4 className="text-[11px] font-semibold text-white/60 tracking-wider uppercase">
-                快捷操作
-              </h4>
-              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => handleCopy(fullUrl, 'url-quick')}
-                  className="flex items-center justify-center gap-1.5 rounded-lg bg-white/10 p-2.5 text-xs text-white hover:bg-white/20 border border-white/10 transition-all shadow-xs"
+                  onClick={() => handleCopy(fullUrl, 'url')}
+                  className="flex h-7 items-center gap-1.5 rounded-lg border border-white/12 bg-white/10 px-2.5 text-xs leading-4 font-medium text-white hover:bg-white/20 transition-colors"
                 >
-                  {copiedKey === 'url-quick' ? (
-                    <Check className="size-3.5 text-emerald-400" />
+                  {copiedKey === 'url' ? (
+                    <>
+                      <Check className="size-3 text-emerald-400" strokeWidth={1.5} />
+                      <span className="text-emerald-400">已复制</span>
+                    </>
                   ) : (
-                    <Copy className="size-3.5 text-white/70" />
+                    <>
+                      <Copy className="size-3" strokeWidth={1.5} />
+                      <span>复制</span>
+                    </>
                   )}
-                  <span>{copiedKey === 'url-quick' ? '已复制' : '复制直链'}</span>
                 </button>
+              </div>
 
-                <a
-                  href={fullUrl}
-                  download={item.fileName}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-center gap-1.5 rounded-lg bg-white/10 p-2.5 text-xs text-white hover:bg-white/20 border border-white/10 transition-all shadow-xs"
-                >
-                  <Download className="size-3.5 text-white/70" />
-                  <span>下载原图</span>
-                </a>
+              <div className="rounded-xl border border-white/10 bg-black/45 px-3 py-2">
+                <span className="block break-all font-mono text-xs leading-5 text-zinc-200 select-all">
+                  {fullUrl}
+                </span>
+              </div>
+
+              {/* 常用引用格式单行一键复制 */}
+              <div className="border-t border-white/8 pt-3 space-y-2">
+                {[
+                  { key: 'md', label: 'Markdown', value: markdownLink },
+                  { key: 'html', label: 'HTML', value: htmlLink },
+                  { key: 'bb', label: 'BBCode', value: bbcodeLink },
+                ].map((fmt) => (
+                  <div
+                    key={fmt.key}
+                    className="flex items-center justify-between gap-2.5 rounded-xl border border-white/8 bg-black/35 px-3 py-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-[62px] shrink-0 text-xs leading-4 font-medium text-zinc-300">
+                        {fmt.label}
+                      </span>
+                      <span
+                        className="truncate font-mono text-[11px] leading-4 text-zinc-400 select-all"
+                        title={fmt.value}
+                      >
+                        {fmt.value}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(fmt.value, fmt.key)}
+                      className="flex h-6 shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/[0.08] px-2 text-[11px] leading-4 font-medium text-zinc-200 hover:bg-white/18 hover:text-white transition-colors"
+                    >
+                      {copiedKey === fmt.key ? (
+                        <>
+                          <Check className="size-3 text-emerald-400" strokeWidth={1.5} />
+                          <span className="text-emerald-400">已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="size-3" strokeWidth={1.5} />
+                          <span>复制</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ))}
               </div>
             </section>
+          </div>
+
+          {/* 底部操作栏（与设置弹窗对齐） */}
+          <div className="relative z-10 shrink-0 border-t border-white/10 px-5 py-3.5 flex items-center justify-between select-none">
+            <button
+              type="button"
+              onClick={() => window.open(fullUrl, '_blank')}
+              className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs leading-4 text-zinc-300 hover:bg-white/10 hover:text-white transition-colors font-medium"
+            >
+              <ExternalLink className="size-3.5" />
+              <span>新标签打开</span>
+            </button>
+
+            <a
+              href={fullUrl}
+              download={item.fileName}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/10 px-4 py-1.5 text-xs leading-5 font-medium text-white hover:bg-white/20 transition-colors"
+            >
+              <Download className="size-3.5" />
+              <span>下载原图</span>
+            </a>
           </div>
         </div>
         )}

@@ -102,14 +102,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div
         className="relative w-full max-w-[420px] rounded-3xl shadow-[0_30px_80px_-15px_rgba(0,0,0,0.9),0_0_0_1px_rgba(255,255,255,0.12)]"
       >
-        {/* 独立毛玻璃背景层 */}
+        {/* 独立毛玻璃背景层（与 DetailDrawer 统一黑曜石基底） */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-3xl border border-white/15 backdrop-blur-2xl"
+          className="pointer-events-none absolute inset-0 rounded-3xl border border-white/12 backdrop-blur-2xl"
           style={{
             backgroundImage:
-              'linear-gradient(155deg, rgba(32, 32, 38, 0.90) 0%, rgba(16, 16, 20, 0.96) 100%)',
-            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.16)',
+              'linear-gradient(155deg, rgba(24, 24, 29, 0.90) 0%, rgba(12, 12, 16, 0.96) 100%)',
+            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.12)',
           }}
         />
 
@@ -119,14 +119,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           className="pointer-events-none absolute inset-0 rounded-3xl"
           style={{
             background:
-              'linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.015) 35%, transparent 100%)',
+              'linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.015) 35%, transparent 100%)',
           }}
         />
 
         {/* 清晰前景内容与滚动层 */}
-        <div className="relative z-10 max-h-[90vh] overflow-y-auto overflow-x-hidden p-5 sm:p-6">
+        <div className="relative z-10 flex max-h-[90vh] flex-col overflow-hidden">
           {/* 顶部标题与关闭 */}
-          <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-5">
             <div className="flex items-center gap-2.5">
               <span className="size-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
               <h2 className="text-[15px] leading-5 font-semibold tracking-tight text-white">设置</h2>
@@ -141,8 +141,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
 
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-3.5">
           {/* 模块 1：公开链接 */}
-          <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-2.5">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-[13px] leading-5 font-medium text-white/95">
                 <ExternalLink className="size-3.5 text-zinc-400" />
@@ -175,7 +176,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* 模块 2：缩略图加载 */}
-          <div className="mt-3.5 rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-3">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-3">
             <div>
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-[13px] leading-5 font-medium text-white/95">
@@ -276,7 +277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* 模块 3：图床地址 */}
-          <div className="mt-3.5 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-xs leading-5">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-xs leading-5">
             <div className="flex items-center justify-between gap-3">
               <span className="flex items-center gap-2 text-zinc-400 shrink-0">
                 <Globe className="size-3.5" />
@@ -290,9 +291,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </div>
           </div>
+          </div>
 
           {/* 底部操作 */}
-          <div className="mt-4 pt-3.5 border-t border-white/10 flex items-center justify-between">
+          <div className="shrink-0 border-t border-white/10 px-5 py-3.5 flex items-center justify-between">
             <button
               type="button"
               onClick={handleLock}
