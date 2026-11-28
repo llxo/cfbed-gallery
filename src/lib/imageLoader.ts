@@ -14,12 +14,29 @@ const MAX_CACHE_SIZE = 15;
 const blobUrlCache = new Map<string, string>();
 const loadedUrlSet = new Set<string>();
 
+interface InFlightEntry {
+  promise: Promise<ImageProgressResult>;
+  latestState: Partial<LoadingState>;
+  hasProgress: boolean;
+  subscribers: Set<(state: Partial<LoadingState>) => void>;
+  activeViewers: number;
+  abortXhr: () => void;
+  graceTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const inFlightRequests = new Map<string, InFlightEntry>();
+
 export function markImageUrlLoaded(url?: string): void {
   if (url) loadedUrlSet.add(url);
 }
 
 export function isImageUrlLoaded(url?: string): boolean {
   return Boolean(url && loadedUrlSet.has(url));
+}
+
+export function hasInFlightOrCachedImage(url?: string): boolean {
+  if (!url) return false;
+  return Boolean(blobUrlCache.has(url) || loadedUrlSet.has(url) || inFlightRequests.has(url));
 }
 
 export function getCachedBlobUrl(url?: string): string | undefined {
@@ -50,18 +67,200 @@ function setCachedBlobUrl(url: string, blobSrc: string): void {
   blobUrlCache.set(url, blobSrc);
 }
 
+function getOrCreateInFlightRequest(url: string): InFlightEntry {
+  const existing = inFlightRequests.get(url);
+  if (existing) return existing;
+
+  let xhr: XMLHttpRequest | null = null;
+  let showTimer: ReturnType<typeof setTimeout> | null = null;
+  let aborted = false;
+
+  const subscribers = new Set<(state: Partial<LoadingState>) => void>();
+
+  const clearTimers = () => {
+    if (showTimer) {
+      clearTimeout(showTimer);
+      showTimer = null;
+    }
+  };
+
+  const notifyAll = (state: Partial<LoadingState>) => {
+    entry.latestState = state;
+    subscribers.forEach((cb) => cb(state));
+  };
+
+  let entry!: InFlightEntry;
+
+  const promise = new Promise<ImageProgressResult>((resolve, reject) => {
+    let indicatorShown = false;
+
+    // 延迟 150ms 才显示进度条，浏览器本地秒命中缓存时不闪烁
+    showTimer = setTimeout(() => {
+      if (!aborted) {
+        indicatorShown = true;
+        entry.hasProgress = true;
+        notifyAll({
+          isVisible: true,
+          loadingProgress: 0,
+          loadedBytes: 0,
+          totalBytes: 0,
+          isError: false,
+        });
+      }
+    }, 150);
+
+    xhr = new XMLHttpRequest();
+    xhr.open('GET', url);
+    xhr.responseType = 'blob';
+
+    xhr.onprogress = (e) => {
+      if (aborted) return;
+      indicatorShown = true;
+      entry.hasProgress = true;
+      clearTimers();
+      if (e.lengthComputable && e.total > 0) {
+        notifyAll({
+          isVisible: true,
+          loadingProgress: (e.loaded / e.total) * 100,
+          loadedBytes: e.loaded,
+          totalBytes: e.total,
+          isError: false,
+        });
+      } else {
+        notifyAll({
+          isVisible: true,
+          loadedBytes: e.loaded,
+          totalBytes: 0,
+          isError: false,
+        });
+      }
+    };
+
+    xhr.onload = () => {
+      clearTimers();
+      if (entry.graceTimer) {
+        clearTimeout(entry.graceTimer);
+        entry.graceTimer = null;
+      }
+      inFlightRequests.delete(url);
+      if (aborted) return;
+
+      if (xhr && xhr.status >= 200 && xhr.status < 300) {
+        const blob = xhr.response as Blob | null;
+        if (!blob || blob.size === 0) {
+          notifyAll({ isVisible: false });
+          reject(new Error('Empty image response'));
+          return;
+        }
+
+        const blobUrl = URL.createObjectURL(blob);
+        setCachedBlobUrl(url, blobUrl);
+        markImageUrlLoaded(url);
+        notifyAll({ isVisible: false });
+        resolve({ blobSrc: blobUrl });
+        return;
+      }
+
+      const statusCode = xhr?.status ?? 0;
+      if (indicatorShown) {
+        notifyAll({
+          isVisible: true,
+          isError: true,
+          errorMessage: `图片加载失败 (${statusCode})`,
+        });
+      } else {
+        notifyAll({ isVisible: false });
+      }
+      reject(new Error(`HTTP ${statusCode}`));
+    };
+
+    xhr.onerror = () => {
+      clearTimers();
+      if (entry.graceTimer) {
+        clearTimeout(entry.graceTimer);
+        entry.graceTimer = null;
+      }
+      inFlightRequests.delete(url);
+      if (aborted) return;
+      // 可能是外部图床未开放 CORS，通知调用方降级为普通 <img> 直连
+      notifyAll({ isVisible: false });
+      resolve({ fallbackToDirect: true });
+    };
+
+    xhr.onabort = () => {
+      clearTimers();
+      if (entry.graceTimer) {
+        clearTimeout(entry.graceTimer);
+        entry.graceTimer = null;
+      }
+      inFlightRequests.delete(url);
+    };
+
+    xhr.send();
+  });
+
+  entry = {
+    promise,
+    latestState: { isVisible: false },
+    hasProgress: false,
+    subscribers,
+    activeViewers: 0,
+    graceTimer: null,
+    abortXhr: () => {
+      if (aborted) return;
+      aborted = true;
+      clearTimers();
+      if (entry.graceTimer) {
+        clearTimeout(entry.graceTimer);
+        entry.graceTimer = null;
+      }
+      inFlightRequests.delete(url);
+      if (xhr) {
+        xhr.abort();
+        xhr = null;
+      }
+    },
+  };
+
+  inFlightRequests.set(url, entry);
+  return entry;
+}
+
+/**
+ * 在按下卡片或底栏缩略图时提前发起原图预拉取；若用户拖拽取消点击且无灯箱接管，将自动中止避免浪费流量
+ */
+export function prefetchImageBlob(url?: string): () => void {
+  if (!url) return () => {};
+  if (getCachedBlobUrl(url) || isImageUrlLoaded(url)) return () => {};
+
+  const entry = getOrCreateInFlightRequest(url);
+  if (entry.activeViewers === 0 && !entry.graceTimer) {
+    entry.graceTimer = setTimeout(() => {
+      entry.graceTimer = null;
+      if (entry.activeViewers === 0) {
+        entry.abortXhr();
+      }
+    }, 1500);
+  }
+
+  return () => {
+    if (entry.activeViewers === 0) {
+      entry.abortXhr();
+    }
+  };
+}
+
 /**
  * 基于 XHR 的图片流式进度加载器（对齐 Afilmory ImageLoaderManager）
- * 支持实时进度回调、LRU Blob 缓存、切图自动取消以及无 CORS 外链安全降级
+ * 支持实时进度回调、进行中预拉取复用、LRU Blob 缓存、切图自动取消以及无 CORS 外链安全降级
  */
 export class LightboxImageLoader {
-  private xhr: XMLHttpRequest | null = null;
-  private showTimer: ReturnType<typeof setTimeout> | null = null;
-  private aborted = false;
+  private currentEntry: InFlightEntry | null = null;
+  private subscriber: ((state: Partial<LoadingState>) => void) | null = null;
 
   load(url: string, callbacks: ImageProgressCallbacks = {}): Promise<ImageProgressResult> {
     const { onStateUpdate } = callbacks;
-    this.aborted = false;
+    this.abort();
 
     const cached = getCachedBlobUrl(url);
     if (cached) {
@@ -69,114 +268,39 @@ export class LightboxImageLoader {
       return Promise.resolve({ blobSrc: cached });
     }
 
-    return new Promise((resolve, reject) => {
-      let indicatorShown = false;
+    const entry = getOrCreateInFlightRequest(url);
+    this.currentEntry = entry;
+    entry.activeViewers += 1;
 
-      // 延迟 150ms 才显示进度条，浏览器本地秒命中缓存时不闪烁
-      this.showTimer = setTimeout(() => {
-        if (!this.aborted) {
-          indicatorShown = true;
-          onStateUpdate?.({
-            isVisible: true,
-            loadingProgress: 0,
-            loadedBytes: 0,
-            totalBytes: 0,
-            isError: false,
-          });
-        }
-      }, 150);
+    if (entry.graceTimer) {
+      clearTimeout(entry.graceTimer);
+      entry.graceTimer = null;
+    }
 
-      const xhr = new XMLHttpRequest();
-      this.xhr = xhr;
-      xhr.open('GET', url);
-      xhr.responseType = 'blob';
+    if (onStateUpdate) {
+      this.subscriber = onStateUpdate;
+      entry.subscribers.add(onStateUpdate);
+      if (entry.hasProgress) {
+        onStateUpdate(entry.latestState);
+      }
+    }
 
-      const clearShowTimer = () => {
-        if (this.showTimer) {
-          clearTimeout(this.showTimer);
-          this.showTimer = null;
-        }
-      };
-
-      xhr.onprogress = (e) => {
-        if (this.aborted) return;
-        indicatorShown = true;
-        clearShowTimer();
-        if (e.lengthComputable && e.total > 0) {
-          onStateUpdate?.({
-            isVisible: true,
-            loadingProgress: (e.loaded / e.total) * 100,
-            loadedBytes: e.loaded,
-            totalBytes: e.total,
-            isError: false,
-          });
-        } else {
-          onStateUpdate?.({
-            isVisible: true,
-            loadedBytes: e.loaded,
-            totalBytes: 0,
-            isError: false,
-          });
-        }
-      };
-
-      xhr.onload = () => {
-        clearShowTimer();
-        if (this.aborted) return;
-
-        if (xhr.status >= 200 && xhr.status < 300) {
-          const blob = xhr.response as Blob | null;
-          if (!blob || blob.size === 0) {
-            onStateUpdate?.({ isVisible: false });
-            reject(new Error('Empty image response'));
-            return;
-          }
-
-          const blobUrl = URL.createObjectURL(blob);
-          setCachedBlobUrl(url, blobUrl);
-          markImageUrlLoaded(url);
-          onStateUpdate?.({ isVisible: false });
-          resolve({ blobSrc: blobUrl });
-          return;
-        }
-
-        if (indicatorShown) {
-          onStateUpdate?.({
-            isVisible: true,
-            isError: true,
-            errorMessage: `图片加载失败 (${xhr.status})`,
-          });
-        } else {
-          onStateUpdate?.({ isVisible: false });
-        }
-        reject(new Error(`HTTP ${xhr.status}`));
-      };
-
-      xhr.onerror = () => {
-        clearShowTimer();
-        if (this.aborted) return;
-        // 可能是外部图床未开放 CORS，通知调用方降级为普通 <img> 直连
-        onStateUpdate?.({ isVisible: false });
-        resolve({ fallbackToDirect: true });
-      };
-
-      xhr.onabort = () => {
-        clearShowTimer();
-      };
-
-      xhr.send();
-    });
+    return entry.promise;
   }
 
   abort(): void {
-    this.aborted = true;
-    if (this.showTimer) {
-      clearTimeout(this.showTimer);
-      this.showTimer = null;
+    const entry = this.currentEntry;
+    if (!entry) return;
+
+    if (this.subscriber) {
+      entry.subscribers.delete(this.subscriber);
+      this.subscriber = null;
     }
-    if (this.xhr) {
-      this.xhr.abort();
-      this.xhr = null;
+    entry.activeViewers = Math.max(0, entry.activeViewers - 1);
+    this.currentEntry = null;
+
+    if (entry.activeViewers === 0) {
+      entry.abortXhr();
     }
   }
 }

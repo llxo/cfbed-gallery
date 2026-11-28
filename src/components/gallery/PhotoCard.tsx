@@ -3,7 +3,7 @@ import { ImageItem } from '@/types';
 import { formatFileSize, formatTimestamp, copyToClipboard } from '@/lib/utils';
 import { extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
 import { getKnownAspectRatio, saveKnownDimensions } from '@/lib/dimension';
-import { markImageUrlLoaded } from '@/lib/imageLoader';
+import { markImageUrlLoaded, prefetchImageBlob } from '@/lib/imageLoader';
 import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 import { Copy, Check, ExternalLink, Tag } from 'lucide-react';
 
@@ -83,6 +83,14 @@ export const PhotoCard: React.FC<PhotoCardProps> = memo(({ item, onPreview }) =>
   const [loaded, setLoaded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(false);
+  const prefetchCancelRef = useRef<(() => void) | null>(null);
+
+  const warmBackdropFromCard = () => {
+    const imgEl = imgRef.current || cardRef.current?.querySelector('img');
+    if (imgEl) {
+      extractBackdropFromImageElement(imgEl, item.url);
+    }
+  };
   const [thumbFailed, setThumbFailed] = useState(false);
 
   // 追踪上一次的照片 ID 与缩略图 URL，保证切换或配置变更时状态准确复位
@@ -205,8 +213,27 @@ export const PhotoCard: React.FC<PhotoCardProps> = memo(({ item, onPreview }) =>
     <div
       ref={cardRef}
       data-photo-id={item.id}
+      onPointerEnter={() => {
+        warmBackdropFromCard();
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || e.pointerType === 'touch') return;
+        if ((e.target as HTMLElement).closest('button, a')) return;
+        warmBackdropFromCard();
+        prefetchCancelRef.current?.();
+        prefetchCancelRef.current = prefetchImageBlob(item.url);
+      }}
+      onPointerLeave={() => {
+        prefetchCancelRef.current?.();
+        prefetchCancelRef.current = null;
+      }}
+      onPointerCancel={() => {
+        prefetchCancelRef.current?.();
+        prefetchCancelRef.current = null;
+      }}
       onClick={() => {
-        const imgEl = cardRef.current?.querySelector('img');
+        prefetchCancelRef.current = null;
+        const imgEl = imgRef.current || cardRef.current?.querySelector('img');
         const rect = (imgEl || cardRef.current)?.getBoundingClientRect();
         const naturalWidth = imgEl?.naturalWidth || item.width || 0;
         const naturalHeight = imgEl?.naturalHeight || item.height || 0;

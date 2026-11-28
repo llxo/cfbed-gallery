@@ -1,5 +1,7 @@
 import React, { memo, useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { ImageItem } from '@/types';
+import { extractBackdropFromImageElement } from '@/lib/color';
+import { prefetchImageBlob } from '@/lib/imageLoader';
 import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 
 interface ThumbnailStripProps {
@@ -23,6 +25,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
   const [isMobile, setIsMobile] = useState(false);
   const [failedThumbUrls, setFailedThumbUrls] = useState<Set<string>>(() => new Set());
   const recordedThumbUrlsRef = useRef<Set<string>>(new Set());
+  const prefetchCancelRef = useRef<(() => void) | null>(null);
 
   // 视口尺寸监听
   useEffect(() => {
@@ -212,7 +215,32 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
               >
                 <button
                   type="button"
-                  onClick={() => onSelectIndex(idx)}
+                  data-strip-photo-id={item.id}
+                  onPointerEnter={(e) => {
+                    const imgEl = e.currentTarget.querySelector('img');
+                    if (imgEl) extractBackdropFromImageElement(imgEl, item.url);
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 || e.pointerType === 'touch') return;
+                    const imgEl = e.currentTarget.querySelector('img');
+                    if (imgEl) extractBackdropFromImageElement(imgEl, item.url);
+                    prefetchCancelRef.current?.();
+                    prefetchCancelRef.current = prefetchImageBlob(item.url);
+                  }}
+                  onPointerLeave={() => {
+                    prefetchCancelRef.current?.();
+                    prefetchCancelRef.current = null;
+                  }}
+                  onPointerCancel={() => {
+                    prefetchCancelRef.current?.();
+                    prefetchCancelRef.current = null;
+                  }}
+                  onClick={(e) => {
+                    prefetchCancelRef.current = null;
+                    const imgEl = e.currentTarget.querySelector('img');
+                    if (imgEl) extractBackdropFromImageElement(imgEl, item.url);
+                    onSelectIndex(idx);
+                  }}
                   style={{
                     width: '100%',
                     height: '100%',

@@ -9,6 +9,7 @@ import {
 import { getKnownAspectRatio } from '@/lib/dimension';
 import {
   getCachedBlobUrl,
+  hasInFlightOrCachedImage,
   isImageUrlLoaded,
   LightboxImageLoader,
   markImageUrlLoaded,
@@ -212,8 +213,8 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
           });
       };
 
-      // 开启缩略图时已有清晰底图，连按快速切图先防抖 150ms 再拉取 6MB 原图，避免中间张无效下载
-      if (hasThumbnail && !isImageUrlLoaded(item.url)) {
+      // 开启缩略图时已有清晰底图：若由外部卡片/底栏按下已提前预拉取，则直接衔接；仅快速按键连切时防抖 150ms 避免中间张无效下载
+      if (hasThumbnail && !hasInFlightOrCachedImage(item.url)) {
         settleTimer = setTimeout(startLoad, 150);
       } else {
         startLoad();
@@ -571,9 +572,10 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
       return;
     }
 
-    // 2. 尝试从同源/非污染网格卡片 DOM 中同步提取
+    // 2. 尝试从画廊卡片或底栏缩略图 DOM 中同步提取
     const targetCard = document.querySelector(`[data-photo-id="${currentItem.id}"]`);
-    const cardImg = targetCard?.querySelector('img') as HTMLImageElement | null;
+    const stripBtn = document.querySelector(`[data-strip-photo-id="${currentItem.id}"]`);
+    const cardImg = (targetCard?.querySelector('img') || stripBtn?.querySelector('img')) as HTMLImageElement | null;
     const syncBackdrop = cardImg
       ? extractBackdropFromImageElement(cardImg, currentItem.url)
       : null;
