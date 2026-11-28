@@ -12,8 +12,18 @@ export interface ImageProgressResult {
 
 const MAX_CACHE_SIZE = 15;
 const blobUrlCache = new Map<string, string>();
+const loadedUrlSet = new Set<string>();
 
-function getCachedBlobUrl(url: string): string | undefined {
+export function markImageUrlLoaded(url?: string): void {
+  if (url) loadedUrlSet.add(url);
+}
+
+export function isImageUrlLoaded(url?: string): boolean {
+  return Boolean(url && loadedUrlSet.has(url));
+}
+
+export function getCachedBlobUrl(url?: string): string | undefined {
+  if (!url) return undefined;
   const existing = blobUrlCache.get(url);
   if (!existing) return undefined;
   // 刷新 LRU 顺序
@@ -124,6 +134,7 @@ export class LightboxImageLoader {
 
           const blobUrl = URL.createObjectURL(blob);
           setCachedBlobUrl(url, blobUrl);
+          markImageUrlLoaded(url);
           onStateUpdate?.({ isVisible: false });
           resolve({ blobSrc: blobUrl });
           return;

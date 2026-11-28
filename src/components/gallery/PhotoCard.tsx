@@ -3,6 +3,7 @@ import { ImageItem } from '@/types';
 import { formatFileSize, formatTimestamp, copyToClipboard } from '@/lib/utils';
 import { extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
 import { getKnownAspectRatio, saveKnownDimensions } from '@/lib/dimension';
+import { markImageUrlLoaded } from '@/lib/imageLoader';
 import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 import { Copy, Check, ExternalLink, Tag } from 'lucide-react';
 
@@ -136,6 +137,7 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
       setLoaded(true);
+      markImageUrlLoaded(activeSrc);
       if (activeSrc === item.thumbnailUrl && recordedThumbSrcRef.current !== activeSrc) {
         recordedThumbSrcRef.current = activeSrc;
         recordThumbnailRequest(item.id);
@@ -166,6 +168,7 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     setLoaded(true);
     const img = e.currentTarget;
+    markImageUrlLoaded(activeSrc);
     if (activeSrc === item.thumbnailUrl && recordedThumbSrcRef.current !== activeSrc) {
       recordedThumbSrcRef.current = activeSrc;
       recordThumbnailRequest(item.id);
@@ -231,6 +234,7 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
             imgRef.current = el;
             if (el && el.complete && el.naturalWidth > 0 && !loaded) {
               setLoaded(true);
+              markImageUrlLoaded(activeSrc);
               if (activeSrc === item.thumbnailUrl && recordedThumbSrcRef.current !== activeSrc) {
                 recordedThumbSrcRef.current = activeSrc;
                 recordThumbnailRequest(item.id);

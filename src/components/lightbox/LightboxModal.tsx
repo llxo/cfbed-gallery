@@ -1,8 +1,13 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { ImageItem } from '@/types';
 import { extractImageBackdrop, extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
 import { getKnownAspectRatio } from '@/lib/dimension';
-import { LightboxImageLoader } from '@/lib/imageLoader';
+import {
+  getCachedBlobUrl,
+  isImageUrlLoaded,
+  LightboxImageLoader,
+  markImageUrlLoaded,
+} from '@/lib/imageLoader';
 import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 import { DetailDrawer } from './DetailDrawer';
 import { LoadingIndicator, LoadingIndicatorRef } from './LoadingIndicator';
@@ -18,6 +23,80 @@ import {
   RotateCcw,
 } from 'lucide-react';
 
+interface ContainedFrame {
+  width: number;
+  height: number;
+  left: number;
+  top: number;
+  aspectRatio: number;
+}
+
+function computeContainedFrame(
+  item: ImageItem | undefined,
+  originMetrics?: { naturalWidth: number; naturalHeight: number } | null,
+  originRect?: DOMRect | null,
+  isFirstOpenedImage = false
+): ContainedFrame {
+  const stageWidth = typeof window !== 'undefined' ? window.innerWidth : 1200;
+  const stripHeight = stageWidth < 640 ? 48 : 64;
+  const stageHeight = Math.max(1, (typeof window !== 'undefined' ? window.innerHeight : 800) - stripHeight);
+
+  let imgNaturalW = item?.width || 0;
+  let imgNaturalH = item?.height || 0;
+
+  if (isFirstOpenedImage && originMetrics?.naturalWidth && originMetrics?.naturalHeight) {
+    imgNaturalW = originMetrics.naturalWidth;
+    imgNaturalH = originMetrics.naturalHeight;
+  }
+
+  let aspectRatio = 1.33;
+  const knownRatio = getKnownAspectRatio(item?.id, item?.url);
+
+  if (imgNaturalW > 0 && imgNaturalH > 0) {
+    aspectRatio = imgNaturalW / imgNaturalH;
+  } else if (item?.aspectRatio) {
+    aspectRatio = item.aspectRatio;
+  } else if (knownRatio) {
+    aspectRatio = knownRatio;
+  } else if (isFirstOpenedImage && originRect && originRect.width > 0 && originRect.height > 0) {
+    aspectRatio = originRect.width / originRect.height;
+  }
+
+  const stageRatio = stageWidth / stageHeight;
+  let width = stageWidth;
+  let height = stageWidth / aspectRatio;
+
+  if (aspectRatio < stageRatio) {
+    height = stageHeight;
+    width = stageHeight * aspectRatio;
+  }
+
+  return {
+    width,
+    height,
+    left: (stageWidth - width) / 2,
+    top: (stageHeight - height) / 2,
+    aspectRatio,
+  };
+}
+
+function computeFlipDelta(rect: DOMRect, frameWidth: number) {
+  const stageWidth = window.innerWidth;
+  const stripHeight = stageWidth < 640 ? 48 : 64;
+  const stageHeight = Math.max(1, window.innerHeight - stripHeight);
+
+  const fullCenterX = stageWidth / 2;
+  const fullCenterY = stageHeight / 2;
+  const cardCenterX = rect.left + rect.width / 2;
+  const cardCenterY = rect.top + rect.height / 2;
+
+  return {
+    scale: rect.width / frameWidth,
+    deltaX: cardCenterX - fullCenterX,
+    deltaY: cardCenterY - fullCenterY,
+  };
+}
+
 interface LightboxSlideImageProps {
   item: ImageItem;
   isCurrent: boolean;
@@ -28,136 +107,170 @@ interface LightboxSlideImageProps {
   onClick?: React.MouseEventHandler<HTMLDivElement>;
 }
 
-const LightboxSlideImage: React.FC<LightboxSlideImageProps> = ({
-  item,
-  isCurrent,
-  loadingIndicatorRef,
-  frameRef,
-  style,
-  onDoubleClick,
-  onClick,
-}) => {
-  const [previewFailed, setPreviewFailed] = useState(false);
-  const [highResLoaded, setHighResLoaded] = useState(false);
-  const [highResError, setHighResError] = useState(false);
-  const [resolvedHighResSrc, setResolvedHighResSrc] = useState<string | null>(null);
-  const [useDirectNoCors, setUseDirectNoCors] = useState(false);
-  const recordedPreviewRef = useRef<string | null>(null);
-  const highResImgRef = useRef<HTMLImageElement | null>(null);
+const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
+  ({ item, isCurrent, loadingIndicatorRef, frameRef, style, onDoubleClick, onClick }) => {
+    const [previewFailed, setPreviewFailed] = useState(false);
+    const hasThumbnail = Boolean(item.thumbnailUrl && !previewFailed);
 
-  const hasThumbnail = Boolean(item.thumbnailUrl && !previewFailed);
+    // 同步命中已有 Blob 缓存或已解码浏览器缓存，彻底杜绝首帧与切图黑屏闪烁
+    const resolveInitialHighRes = useCallback(() => {
+      const cachedBlob = getCachedBlobUrl(item.url);
+      if (cachedBlob) return cachedBlob;
+      if (!hasThumbnail && isImageUrlLoaded(item.url)) return item.url;
+      return null;
+    }, [item.url, hasThumbnail]);
 
-  useEffect(() => {
-    setPreviewFailed(false);
-    recordedPreviewRef.current = null;
-  }, [item.id, item.thumbnailUrl]);
+    const [resolvedHighResSrc, setResolvedHighResSrc] = useState<string | null>(resolveInitialHighRes);
+    const [highResLoaded, setHighResLoaded] = useState<boolean>(() => Boolean(resolveInitialHighRes()));
+    const [highResError, setHighResError] = useState(false);
+    const [useDirectNoCors, setUseDirectNoCors] = useState(false);
 
-  useEffect(() => {
-    setHighResLoaded(false);
-    setHighResError(false);
-    setResolvedHighResSrc(null);
-    setUseDirectNoCors(false);
-  }, [item.id, item.url]);
+    const recordedPreviewRef = useRef<string | null>(null);
+    const highResImgRef = useRef<HTMLImageElement | null>(null);
+    const currentKeyRef = useRef<string>(`${item.id}|${item.url}|${item.thumbnailUrl || ''}`);
 
-  // 当前张使用带进度的 XHR 加载器拉取原图（切图自动取消，秒命中 LRU 缓存）
-  useEffect(() => {
-    if (!isCurrent) return;
+    // 仅当照片本身或 URL 变更时重置局部状态
+    useEffect(() => {
+      const nextKey = `${item.id}|${item.url}|${item.thumbnailUrl || ''}`;
+      if (currentKeyRef.current === nextKey) return;
+      currentKeyRef.current = nextKey;
 
-    let cancelled = false;
-    const loader = new LightboxImageLoader();
+      setPreviewFailed(false);
+      recordedPreviewRef.current = null;
+      setHighResError(false);
+      setUseDirectNoCors(false);
 
-    loader
-      .load(item.url, {
-        onStateUpdate: (state) => {
+      const immediate = resolveInitialHighRes();
+      setResolvedHighResSrc(immediate);
+      setHighResLoaded(Boolean(immediate));
+    }, [item.id, item.url, item.thumbnailUrl, resolveInitialHighRes]);
+
+    // 当前张若尚未就绪高清图，则启用带进度的流式 XHR 加载器
+    useEffect(() => {
+      if (!isCurrent) return;
+
+      const cachedBlob = getCachedBlobUrl(item.url);
+      if (cachedBlob) {
+        setResolvedHighResSrc(cachedBlob);
+        setHighResLoaded(true);
+        setUseDirectNoCors(false);
+        loadingIndicatorRef.current?.resetLoadingState();
+        return;
+      }
+
+      if (!hasThumbnail && isImageUrlLoaded(item.url)) {
+        setResolvedHighResSrc(item.url);
+        setUseDirectNoCors(true);
+        loadingIndicatorRef.current?.resetLoadingState();
+        return;
+      }
+
+      let cancelled = false;
+      const loader = new LightboxImageLoader();
+
+      loader
+        .load(item.url, {
+          onStateUpdate: (state) => {
+            if (!cancelled) {
+              loadingIndicatorRef.current?.updateLoadingState(state);
+            }
+          },
+        })
+        .then((res) => {
+          if (cancelled) return;
+          if (res.blobSrc) {
+            setUseDirectNoCors(false);
+            setResolvedHighResSrc(res.blobSrc);
+          } else if (res.fallbackToDirect) {
+            setUseDirectNoCors(true);
+            setResolvedHighResSrc(item.url);
+          }
+        })
+        .catch(() => {
           if (!cancelled) {
-            loadingIndicatorRef.current?.updateLoadingState(state);
+            setHighResError(true);
           }
-        },
-      })
-      .then((res) => {
-        if (cancelled) return;
-        if (res.blobSrc) {
-          setUseDirectNoCors(false);
-          setResolvedHighResSrc(res.blobSrc);
-        } else if (res.fallbackToDirect) {
-          setUseDirectNoCors(true);
-          setResolvedHighResSrc(item.url);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setHighResError(true);
-        }
-      });
+        });
 
-    return () => {
-      cancelled = true;
-      loader.abort();
-      loadingIndicatorRef.current?.resetLoadingState();
-    };
-  }, [isCurrent, item.url, loadingIndicatorRef]);
+      return () => {
+        cancelled = true;
+        loader.abort();
+        loadingIndicatorRef.current?.resetLoadingState();
+      };
+    }, [isCurrent, item.url, hasThumbnail, loadingIndicatorRef]);
 
-  const highResSrc = isCurrent
-    ? resolvedHighResSrc
-    : !hasThumbnail
-    ? item.url
-    : null;
+    const immediateUrl =
+      getCachedBlobUrl(item.url) || (!hasThumbnail && isImageUrlLoaded(item.url) ? item.url : null);
 
-  return (
-    <div
-      ref={frameRef}
-      onDoubleClick={onDoubleClick}
-      onClick={onClick}
-      className="relative h-full w-full select-none pointer-events-auto transform-gpu"
-      style={style}
-    >
-      {/* 缩略图预览层（跟随 Afilmory 渐进加载策略：先以缓存缩略图秒开，高清层就绪后再平滑覆盖） */}
-      {hasThumbnail && (
-        <img
-          src={item.thumbnailUrl}
-          alt={item.fileName}
-          draggable={false}
-          onLoad={() => {
-            if (item.thumbnailUrl && recordedPreviewRef.current !== item.thumbnailUrl) {
-              recordedPreviewRef.current = item.thumbnailUrl;
-              recordThumbnailRequest(item.id);
+    const highResSrc = isCurrent
+      ? resolvedHighResSrc || immediateUrl
+      : !hasThumbnail
+      ? getCachedBlobUrl(item.url) || item.url
+      : null;
+
+    return (
+      <div
+        ref={frameRef}
+        onDoubleClick={onDoubleClick}
+        onClick={onClick}
+        className="relative h-full w-full select-none pointer-events-auto transform-gpu"
+        style={style}
+      >
+        {/* 缩略图预览层（Afilmory 渐进加载基座：直接渲染已缓存缩略图，零白屏/黑屏等待） */}
+        {hasThumbnail && (
+          <img
+            src={item.thumbnailUrl}
+            alt={item.fileName}
+            draggable={false}
+            onLoad={() => {
+              markImageUrlLoaded(item.thumbnailUrl);
+              if (item.thumbnailUrl && recordedPreviewRef.current !== item.thumbnailUrl) {
+                recordedPreviewRef.current = item.thumbnailUrl;
+                recordThumbnailRequest(item.id);
+              }
+            }}
+            onError={() => {
+              recordThumbnailFallback();
+              setPreviewFailed(true);
+            }}
+            className="h-full w-full object-contain select-none block pointer-events-none"
+          />
+        )}
+
+        {/* 原图高清层 */}
+        {highResSrc && !highResError && (
+          <img
+            ref={(el) => {
+              highResImgRef.current = el;
+              if (el && el.complete && el.naturalWidth > 0 && !highResLoaded) {
+                markImageUrlLoaded(item.url);
+                setHighResLoaded(true);
+              }
+            }}
+            src={highResSrc}
+            alt={item.fileName}
+            crossOrigin={
+              highResSrc.startsWith('blob:') || useDirectNoCors ? undefined : 'anonymous'
             }
-          }}
-          onError={() => {
-            recordThumbnailFallback();
-            setPreviewFailed(true);
-          }}
-          className="h-full w-full object-contain select-none block pointer-events-none"
-        />
-      )}
-
-      {/* 原图高清层：开启缩略图时仅当前张通过流式进度器拉取，未开启时保留近邻预加载 */}
-      {highResSrc && !highResError && (
-        <img
-          ref={(el) => {
-            highResImgRef.current = el;
-            if (el && el.complete && el.naturalWidth > 0 && !highResLoaded) {
+            draggable={false}
+            onLoad={() => {
+              markImageUrlLoaded(item.url);
               setHighResLoaded(true);
-            }
-          }}
-          src={highResSrc}
-          alt={item.fileName}
-          crossOrigin={
-            highResSrc.startsWith('blob:') || useDirectNoCors ? undefined : 'anonymous'
-          }
-          draggable={false}
-          onLoad={() => setHighResLoaded(true)}
-          onError={() => setHighResError(true)}
-          className={`${
-            hasThumbnail
-              ? `absolute inset-0 transition-opacity duration-200 ${highResLoaded ? 'opacity-100' : 'opacity-0'}`
-              : ''
-          } h-full w-full object-contain select-none block pointer-events-none`}
-        />
-      )}
-    </div>
-  );
-};
+            }}
+            onError={() => setHighResError(true)}
+            className={`${
+              hasThumbnail
+                ? `absolute inset-0 transition-opacity duration-200 ${highResLoaded ? 'opacity-100' : 'opacity-0'}`
+                : ''
+            } h-full w-full object-contain select-none block pointer-events-none`}
+          />
+        )}
+      </div>
+    );
+  }
+);
+
+LightboxSlideImage.displayName = 'LightboxSlideImage';
 
 interface LightboxModalProps {
   items: ImageItem[];
@@ -170,10 +283,19 @@ interface LightboxModalProps {
   onIndexChange: (index: number) => void;
 }
 
-export const LightboxModal: React.FC<LightboxModalProps> = ({
+/**
+ * 外层挂载守卫：关闭时彻底卸载内部状态，杜绝残留 backdrop、FLIP 阶段与定时器污染下次打开
+ */
+export const LightboxModal: React.FC<LightboxModalProps> = (props) => {
+  if (!props.isOpen || !props.items[props.currentIndex]) {
+    return null;
+  }
+  return <LightboxModalContent {...props} />;
+};
+
+const LightboxModalContent: React.FC<LightboxModalProps> = ({
   items,
   currentIndex,
-  isOpen,
   originRect,
   originMetrics,
   initialBackdrop,
@@ -182,16 +304,14 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // 双缓冲流光交叉溶解背景状态 (Buffer A / Buffer B) - 首屏直接从已缓存的 initialBackdrop 瞬时注色
+  // 双缓冲流光交叉溶解背景状态 (Buffer A / Buffer B)
   const [bufferA, setBufferA] = useState<string | null>(initialBackdrop?.backdropUrl || null);
   const [bufferB, setBufferB] = useState<string | null>(null);
   const [activeBuffer, setActiveBuffer] = useState<'A' | 'B'>('A');
-
-  // 当前照片主色调 Accent (RGB 与 Hex)
   const [accentRgb, setAccentRgb] = useState<string>(initialBackdrop?.accentRgb || '120, 120, 128');
   const [accentHex, setAccentHex] = useState<string>(initialBackdrop?.accentHex || '#787880');
 
-  // 滚轮缩放与拖拽平移、手势滑动状态
+  // 缩放与手势状态
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [swipeOffset, setSwipeOffset] = useState({ x: 0, y: 0 });
@@ -207,14 +327,78 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   const dragStartRef = useRef({ x: 0, y: 0, time: 0 });
   const posStartRef = useRef({ x: 0, y: 0 });
   const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isClosingRef = useRef(false);
+
   const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLDivElement>(null);
   const loadingIndicatorRef = useRef<LoadingIndicatorRef>(null);
 
-  const currentItem = items[currentIndex] as ImageItem | undefined;
-  const isFirstRender = useRef(true);
+  const currentItem = items[currentIndex];
+  const initialOpenIndexRef = useRef<number>(currentIndex);
 
-  // 缩放控制动作
+  // 计算初始开屏容器矩形（仅用于首次打开的 FLIP，不随切图重触发）
+  const initialFrameRef = useRef<ContainedFrame | null>(null);
+  if (initialFrameRef.current === null) {
+    initialFrameRef.current = computeContainedFrame(currentItem, originMetrics, originRect, true);
+  }
+
+  // 单次开屏 FLIP 状态机：'opening' -> 'open' -> 'closing'
+  // 切图时绝不再触碰 transitionPhase，彻底消除工具栏闪烁与图片回弹闪跳
+  const hasOriginFlip = Boolean(originRect && initialFrameRef.current.width > 0);
+  const [transitionPhase, setTransitionPhase] = useState<'opening' | 'open' | 'closing'>(
+    hasOriginFlip ? 'opening' : 'open'
+  );
+  const [motionTransform, setMotionTransform] = useState<string>(() => {
+    if (!hasOriginFlip || !originRect || !initialFrameRef.current) {
+      return 'translate3d(0px, 0px, 0) scale(1)';
+    }
+    const { scale: initScale, deltaX, deltaY } = computeFlipDelta(
+      originRect,
+      initialFrameRef.current.width
+    );
+    return `translate3d(${deltaX}px, ${deltaY}px, 0) scale(${initScale})`;
+  });
+  const [motionTransition, setMotionTransition] = useState<string>('none');
+  const [motionBorderRadius, setMotionBorderRadius] = useState<number>(hasOriginFlip ? 4 : 0);
+  const [motionOpacity, setMotionOpacity] = useState<number>(1);
+
+  // 仅在首次挂载时运行一次入场 FLIP 展开，用双 rAF 确保首帧已在起点就位
+  useLayoutEffect(() => {
+    if (!hasOriginFlip) return;
+
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        setMotionTransition(
+          'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), border-radius 260ms ease-out'
+        );
+        setMotionTransform('translate3d(0px, 0px, 0) scale(1)');
+        setMotionBorderRadius(0);
+      });
+    });
+
+    const timer = setTimeout(() => {
+      setTransitionPhase('open');
+      setMotionTransition('none');
+    }, 260);
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      clearTimeout(timer);
+    };
+    // 严格只运行一次，绝不随 currentIndex 重跑
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
   const handleResetZoom = useCallback(() => {
     setScale(1);
     setPosition({ x: 0, y: 0 });
@@ -225,173 +409,46 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     setIsWheelZooming(false);
   }, []);
 
-  // 记录初次打开预览时的初始图片索引，确保仅在展开动效中使用传入的 originRect/originMetrics
-  // 一旦在灯箱中切换上一张/下一张，绝不跨图污染比例，彻底杜绝拉伸
-  const initialOpenIndexRef = useRef<number | null>(null);
+  const currentFrame = useMemo(
+    () =>
+      computeContainedFrame(
+        currentItem,
+        originMetrics,
+        originRect,
+        initialOpenIndexRef.current === currentIndex
+      ),
+    [currentItem, originMetrics, originRect, currentIndex]
+  );
 
-  useEffect(() => {
-    if (isOpen) {
-      if (initialOpenIndexRef.current === null) {
-        initialOpenIndexRef.current = currentIndex;
-      }
-    } else {
-      initialOpenIndexRef.current = null;
-    }
-  }, [isOpen, currentIndex]);
-
-  // 1:1 ContainedImageFrame 目标居中几何矩形计算（严格隔离各图片比例）
-  const targetFrame = useMemo(() => {
-    const stageWidth = window.innerWidth;
-    const stripHeight = window.innerWidth < 640 ? 48 : 64;
-    const stageHeight = Math.max(0, window.innerHeight - stripHeight);
-
-    const isFirstOpenedImage =
-      initialOpenIndexRef.current === null || initialOpenIndexRef.current === currentIndex;
-
-    let imgNaturalW = currentItem?.width || 0;
-    let imgNaturalH = currentItem?.height || 0;
-
-    // 仅当查看的是初次点击的那张图片时，才使用当时捕获的 originMetrics
-    if (isFirstOpenedImage && originMetrics?.naturalWidth && originMetrics?.naturalHeight) {
-      imgNaturalW = originMetrics.naturalWidth;
-      imgNaturalH = originMetrics.naturalHeight;
-    }
-
-    let aspectRatio = 1.33;
-    const knownRatio = getKnownAspectRatio(currentItem?.id, currentItem?.url);
-
-    if (imgNaturalW > 0 && imgNaturalH > 0) {
-      aspectRatio = imgNaturalW / imgNaturalH;
-    } else if (currentItem?.aspectRatio) {
-      aspectRatio = currentItem.aspectRatio;
-    } else if (knownRatio) {
-      aspectRatio = knownRatio;
-    } else if (isFirstOpenedImage && originRect && originRect.width > 0 && originRect.height > 0) {
-      aspectRatio = originRect.width / originRect.height;
-    }
-
-    const stageRatio = stageWidth / stageHeight;
-
-    let width = stageWidth;
-    let height = stageWidth / aspectRatio;
-
-    if (aspectRatio < stageRatio) {
-      // 竖图/高图：以舞台高度撑满视口，水平居中
-      height = stageHeight;
-      width = stageHeight * aspectRatio;
-    } else {
-      // 横图/宽图：以舞台宽度撑满视口，垂直居中
-      width = stageWidth;
-      height = stageWidth / aspectRatio;
-    }
-
-    const left = (stageWidth - width) / 2;
-    const top = (stageHeight - height) / 2;
-
-    return { width, height, left, top, aspectRatio };
-  }, [currentItem, originMetrics, originRect, currentIndex]);
-
-  // 单图 GPU FLIP 硬件级动画状态：'opening' | 'open' | 'closing'
-  const [transitionPhase, setTransitionPhase] = useState<'opening' | 'open' | 'closing'>('opening');
-  const [motionTransform, setMotionTransform] = useState<string>('none');
-  const [motionTransition, setMotionTransition] = useState<string>('none');
-  const [motionBorderRadius, setMotionBorderRadius] = useState<number>(0);
-  const [motionOpacity, setMotionOpacity] = useState<number>(1);
-
-  // 进场：单图 FLIP 极速居中展开（首帧通过 center-center 几何中心重合，260ms 瞬时弹开）
-  useEffect(() => {
-    if (!isOpen || !currentItem) {
-      setTransitionPhase('opening');
-      return;
-    }
-
-    if (originRect && targetFrame.width > 0 && targetFrame.height > 0) {
-      const stageWidth = window.innerWidth;
-      const stripHeight = window.innerWidth < 640 ? 48 : 64;
-      const stageHeight = Math.max(0, window.innerHeight - stripHeight);
-
-      const fullCenterX = stageWidth / 2;
-      const fullCenterY = stageHeight / 2;
-
-      const cardCenterX = originRect.left + originRect.width / 2;
-      const cardCenterY = originRect.top + originRect.height / 2;
-
-      const scale = originRect.width / targetFrame.width;
-      const deltaX = cardCenterX - fullCenterX;
-      const deltaY = cardCenterY - fullCenterY;
-
-      setMotionTransform(`translate3d(${deltaX}px, ${deltaY}px, 0) scale(${scale})`);
-      setMotionBorderRadius(4);
-      setMotionTransition('none');
-      setMotionOpacity(1);
-      setTransitionPhase('opening');
-
-      // 下一帧：启动 260ms Apple 极速弹簧曲线瞬时展开
-      const rAF = requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          setMotionTransition('transform 260ms cubic-bezier(0.16, 1, 0.3, 1), border-radius 260ms ease-out');
-          setMotionTransform('translate3d(0px, 0px, 0) scale(1)');
-          setMotionBorderRadius(0);
-        });
-      });
-
-      const timer = setTimeout(() => {
-        setTransitionPhase('open');
-        setMotionTransition('none');
-      }, 260);
-
-      return () => {
-        cancelAnimationFrame(rAF);
-        clearTimeout(timer);
-      };
-    } else {
-      setTransitionPhase('open');
-      setMotionTransform('translate3d(0px, 0px, 0) scale(1)');
-      setMotionBorderRadius(0);
-      setMotionTransition('none');
-    }
-  }, [isOpen, originRect, targetFrame]);
-
-  // 退场：单图 FLIP 逆向瞬时缩回原卡片槽位（220ms 极速响应）
   const handleRequestClose = useCallback(() => {
-    if (transitionPhase === 'closing') return;
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
+    setTransitionPhase('closing');
 
-    // 寻找对应网格卡片位置
     const targetCard = document.querySelector(`[data-photo-id="${currentItem?.id}"]`);
     const targetImg = targetCard?.querySelector('img') || targetCard;
     const targetRect = targetImg?.getBoundingClientRect();
 
-    setTransitionPhase('closing');
-
-    if (targetRect && targetRect.width > 0 && targetFrame.width > 0) {
-      const stageWidth = window.innerWidth;
-      const stripHeight = window.innerWidth < 640 ? 48 : 64;
-      const stageHeight = Math.max(0, window.innerHeight - stripHeight);
-
-      const fullCenterX = stageWidth / 2;
-      const fullCenterY = stageHeight / 2;
-
-      const targetCardCenterX = targetRect.left + targetRect.width / 2;
-      const targetCardCenterY = targetRect.top + targetRect.height / 2;
-
-      const scale = targetRect.width / targetFrame.width;
-      const deltaX = targetCardCenterX - fullCenterX;
-      const deltaY = targetCardCenterY - fullCenterY;
-
-      setMotionTransition('transform 220ms cubic-bezier(0.16, 1, 0.3, 1), border-radius 220ms ease-out');
-      setMotionTransform(`translate3d(${deltaX}px, ${deltaY}px, 0) scale(${scale})`);
+    if (targetRect && targetRect.width > 0 && currentFrame.width > 0) {
+      const { scale: endScale, deltaX, deltaY } = computeFlipDelta(
+        targetRect,
+        currentFrame.width
+      );
+      setMotionTransition(
+        'transform 220ms cubic-bezier(0.16, 1, 0.3, 1), border-radius 220ms ease-out'
+      );
+      setMotionTransform(`translate3d(${deltaX}px, ${deltaY}px, 0) scale(${endScale})`);
       setMotionBorderRadius(4);
     } else {
-      // 离屏降级：轻柔缩聚淡出
       setMotionTransition('transform 200ms ease-out, opacity 200ms ease-out');
       setMotionTransform('translate3d(0, 0, 0) scale(0.85)');
       setMotionOpacity(0);
     }
 
-    setTimeout(() => {
+    closeTimerRef.current = setTimeout(() => {
       onClose();
     }, 220);
-  }, [transitionPhase, currentItem?.id, targetFrame, onClose]);
+  }, [currentItem?.id, currentFrame.width, onClose]);
 
   const handleZoomIn = useCallback(() => {
     setScale((prev) => Math.min(Number((prev * 1.25).toFixed(2)), 6));
@@ -408,30 +465,22 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     });
   }, []);
 
-  // 切换照片或重新打开预览时重置缩放
+  // 切换照片时复位缩放
   useEffect(() => {
     handleResetZoom();
-  }, [currentIndex, isOpen, handleResetZoom]);
+  }, [currentIndex, handleResetZoom]);
 
-  // 追踪当前流光背景归属的照片 ID 与活跃缓冲区引用，防止同一照片重复提取及依赖环死锁打架
-  const currentBackdropPhotoIdRef = useRef<string | null>(null);
+  // 双缓冲流光背景更新（同一张照片不重复触发）
+  const currentBackdropPhotoIdRef = useRef<string | null>(
+    initialBackdrop ? currentItem.id : null
+  );
   const activeBufferRef = useRef<'A' | 'B'>('A');
   activeBufferRef.current = activeBuffer;
+  const isFirstBackdropRef = useRef<boolean>(!initialBackdrop);
 
-  // 1:1 对齐 Afilmory 的低频流光背景抽取与双缓冲交叉溶解
   useEffect(() => {
-    if (!isOpen || !currentItem) {
-      if (!isOpen) {
-        currentBackdropPhotoIdRef.current = null;
-        isFirstRender.current = true;
-      }
-      return;
-    }
-
-    // 若当前照片已经提取注入过流光背景，直接跳过，防止任何重复切换或震荡打架
-    if (currentBackdropPhotoIdRef.current === currentItem.id) {
-      return;
-    }
+    if (!currentItem) return;
+    if (currentBackdropPhotoIdRef.current === currentItem.id) return;
 
     let isCancelled = false;
 
@@ -441,11 +490,11 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       setAccentRgb(res.accentRgb);
       setAccentHex(res.accentHex);
 
-      if (isFirstRender.current) {
+      if (isFirstBackdropRef.current) {
         setBufferA(res.backdropUrl);
         setActiveBuffer('A');
         activeBufferRef.current = 'A';
-        isFirstRender.current = false;
+        isFirstBackdropRef.current = false;
       } else {
         const nextBuffer = activeBufferRef.current === 'A' ? 'B' : 'A';
         if (nextBuffer === 'B') {
@@ -458,13 +507,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       }
     };
 
-    // 1. 若首屏有 initialBackdrop，直接极速应用
-    if (isFirstRender.current && initialBackdrop) {
-      updateBuffer(initialBackdrop);
-      return;
-    }
-
-    // 2. 尝试从对应网格卡片 DOM 中同步提取
     const targetCard = document.querySelector(`[data-photo-id="${currentItem.id}"]`);
     const cardImg = targetCard?.querySelector('img') as HTMLImageElement | null;
     const syncBackdrop = cardImg ? extractBackdropFromImageElement(cardImg) : null;
@@ -474,15 +516,12 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       return;
     }
 
-    // 3. 异步提取保底
-    extractImageBackdrop(currentItem.url).then((res) => {
-      updateBuffer(res);
-    });
+    extractImageBackdrop(currentItem.url).then(updateBuffer);
 
     return () => {
       isCancelled = true;
     };
-  }, [isOpen, currentIndex, currentItem?.id, currentItem?.url, initialBackdrop]);
+  }, [currentItem?.id, currentItem?.url]);
 
   const handlePrevious = useCallback(() => {
     if (currentIndex > 0) {
@@ -496,10 +535,13 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     }
   }, [currentIndex, items.length, onIndexChange]);
 
-  // 鼠标滚轮以光标所指图片像素为几何中心精准缩放
+  const handleRequestCloseRef = useRef(handleRequestClose);
+  handleRequestCloseRef.current = handleRequestClose;
+
+  // 鼠标滚轮以光标所指像素为中心精准缩放
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || !isOpen) return;
+    if (!stage) return;
 
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -508,32 +550,25 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       const img = imageRef.current;
       if (!img) return;
 
-      // 滚轮缩放期间关闭 CSS transition 缓动延迟，确保毫秒级像素对齐
       setIsWheelZooming(true);
       if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current);
       wheelTimerRef.current = setTimeout(() => {
         setIsWheelZooming(false);
       }, 120);
 
-      // 获取当前图片在视口中的精确视觉几何中心
       const imgRect = img.getBoundingClientRect();
       const imgCenterX = imgRect.left + imgRect.width / 2;
       const imgCenterY = imgRect.top + imgRect.height / 2;
-
-      // 计算鼠标光标距离图片视觉中心的实际视口相对位移
       const mouseOffsetX = e.clientX - imgCenterX;
       const mouseOffsetY = e.clientY - imgCenterY;
 
       const currentScale = scaleRef.current;
       const currentPosition = positionRef.current;
 
-      // 滚轮缩放步进因子
       const zoomFactor = e.deltaY < 0 ? 1.18 : 0.84;
       let nextScale = Math.min(Math.max(Number((currentScale * zoomFactor).toFixed(3)), 1), 6);
 
-      // 若缩放接近 1x，完全吸附复位
       if (nextScale <= 1.02) {
-        nextScale = 1;
         scaleRef.current = 1;
         positionRef.current = { x: 0, y: 0 };
         setScale(1);
@@ -541,15 +576,12 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         return;
       }
 
-      // 严格以鼠标指针所指像素为不动点计算补偿位移：
-      // nextPos = currentPos + mouseOffset * (1 - nextScale / currentScale)
       const ratio = nextScale / currentScale;
       const nextX = currentPosition.x + mouseOffsetX * (1 - ratio);
       const nextY = currentPosition.y + mouseOffsetY * (1 - ratio);
 
       scaleRef.current = nextScale;
       positionRef.current = { x: nextX, y: nextY };
-
       setScale(nextScale);
       setPosition({ x: nextX, y: nextY });
     };
@@ -558,14 +590,11 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     return () => {
       stage.removeEventListener('wheel', handleWheel);
     };
-  }, [isOpen]);
+  }, []);
 
-  // 左键按下开始拖拽（支持大图平移与左右滑动手势）
+  // 左键按下开始拖拽
   const handleStagePointerDown = (e: React.PointerEvent) => {
-    // 仅响应鼠标左键或触控单指
     if (e.button !== 0) return;
-
-    // 忽略点击在按钮或抽屉元素上的事件
     if ((e.target as HTMLElement).closest('button, a, input, [role="button"]')) {
       return;
     }
@@ -577,10 +606,8 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     setIsDragging(true);
   };
 
-  // 全局监听鼠标拖拽与松开（防止鼠标移出视口丢帧）
+  // 全局监听拖拽与松开
   useEffect(() => {
-    if (!isOpen) return;
-
     const handlePointerMove = (e: PointerEvent) => {
       if (!isDraggingRef.current) return;
 
@@ -591,20 +618,15 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         hasDraggedRef.current = true;
       }
 
-      const currentScale = scaleRef.current;
-
-      if (currentScale > 1) {
-        // 放大模式：自由拖拽平移图片（Pan）
-        const nextX = posStartRef.current.x + deltaX;
-        const nextY = posStartRef.current.y + deltaY;
-        setPosition({ x: nextX, y: nextY });
-      } else {
-        // 1x 模式：左右拖动切图 / 下拉退出手势（Swipe to navigate / Pull to dismiss）
-        if (Math.abs(deltaX) >= Math.abs(deltaY)) {
-          setSwipeOffset({ x: deltaX, y: 0 });
-        } else if (deltaY > 0) {
-          setSwipeOffset({ x: 0, y: deltaY });
-        }
+      if (scaleRef.current > 1) {
+        setPosition({
+          x: posStartRef.current.x + deltaX,
+          y: posStartRef.current.y + deltaY,
+        });
+      } else if (Math.abs(deltaX) >= Math.abs(deltaY)) {
+        setSwipeOffset({ x: deltaX, y: 0 });
+      } else if (deltaY > 0) {
+        setSwipeOffset({ x: 0, y: deltaY });
       }
     };
 
@@ -619,10 +641,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       const velocityX = deltaX / (deltaTime || 1);
       const velocityY = deltaY / (deltaTime || 1);
 
-      const currentScale = scaleRef.current;
-
-      if (currentScale <= 1 && hasDraggedRef.current) {
-        // 1x 模式释放：判断横向切图或下拉关闭
+      if (scaleRef.current <= 1 && hasDraggedRef.current) {
         if (deltaX < -70 || (deltaX < -30 && velocityX < -0.35)) {
           if (currentIndex < items.length - 1) {
             handleNext();
@@ -632,12 +651,11 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             handlePrevious();
           }
         } else if (deltaY > 100 || (deltaY > 50 && velocityY > 0.4)) {
-          handleRequestClose();
+          handleRequestCloseRef.current();
         }
         setSwipeOffset({ x: 0, y: 0 });
       }
 
-      // 拖拽释放后微延迟重置 hasDragged，阻断随后的原生 click 误触发
       if (hasDraggedRef.current) {
         setTimeout(() => {
           hasDraggedRef.current = false;
@@ -654,10 +672,10 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
     };
-  }, [isOpen, currentIndex, items.length, handleNext, handlePrevious, onClose]);
+  }, [currentIndex, items.length, handleNext, handlePrevious]);
 
-  // 双击快速聚焦光标处缩放 / 还原
-  const handleDoubleClick = (e: React.MouseEvent<HTMLImageElement>) => {
+  // 双击缩放 / 还原
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (scale > 1) {
       handleResetZoom();
@@ -681,10 +699,8 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     }
   };
 
-  // 键盘快捷键监听：← 上一张，→ 下一张，Esc 关闭/还原缩放，+/- 缩放，0 复位，i 打开/关闭抽屉
+  // 键盘快捷键监听
   useEffect(() => {
-    if (!isOpen) return;
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (scale > 1) {
@@ -692,7 +708,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         } else if (drawerOpen && window.innerWidth < 768) {
           setDrawerOpen(false);
         } else {
-          handleRequestClose();
+          handleRequestCloseRef.current();
         }
       } else if (e.key === 'ArrowLeft') {
         if (scale <= 1) handlePrevious();
@@ -711,19 +727,9 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    isOpen,
-    handleRequestClose,
-    handlePrevious,
-    handleNext,
-    drawerOpen,
-    scale,
-    handleResetZoom,
-    handleZoomIn,
-    handleZoomOut,
-  ]);
+  }, [handlePrevious, handleNext, drawerOpen, scale, handleResetZoom, handleZoomIn, handleZoomOut]);
 
-  if (!isOpen || !currentItem) return null;
+  if (!currentItem) return null;
 
   return (
     <div
@@ -732,18 +738,13 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         opacity: transitionPhase === 'closing' ? 0 : 1,
       }}
     >
-      {/* 
-        1:1 复刻 Afilmory 原生 Thumbhash 双缓冲交叉溶解流光背景体系：
-        - 缓冲区 A / B 独立层级平滑交叉溶解（700ms 缓动），彻底杜绝闪黑或闪白
-        - 纯净透亮，无多余黑灰色压制遮罩，真实还原本色流光
-      */}
+      {/* 双缓冲流光背景 */}
       <div
         className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none bg-transparent transition-opacity duration-260"
         style={{
           opacity: transitionPhase === 'closing' ? 0 : 1,
         }}
       >
-        {/* 流光缓冲区 A */}
         {bufferA && (
           <div
             className="absolute inset-0 transition-opacity duration-700 ease-in-out"
@@ -757,7 +758,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
           </div>
         )}
 
-        {/* 流光缓冲区 B */}
         {bufferB && (
           <div
             className="absolute inset-0 transition-opacity duration-700 ease-in-out"
@@ -772,13 +772,9 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         )}
       </div>
 
-      {/* 
-        主展示区与大图舞台：
-        - 完全沉浸式架构
-        - 与右侧 DetailDrawer 保持联动，侧边栏展开时主舞台平滑收缩，大图自然保持居中
-      */}
+      {/* 主展示区与大图舞台 */}
       <div className="relative z-10 flex flex-1 flex-col h-full w-full min-h-0 min-w-0 overflow-hidden transition-[padding] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]">
-        {/* 右上角原生浮动按钮群（Apple UIKit 风格） */}
+        {/* 右上角浮动控制栏 */}
         <div
           className="absolute top-4 right-4 z-40 flex items-center gap-2 pointer-events-auto transition-all duration-200"
           style={{
@@ -786,12 +782,10 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             transform: transitionPhase === 'open' ? 'translateY(0)' : 'translateY(-10px)',
           }}
         >
-          {/* 照片序号徽标 */}
           <div className="flex h-8 items-center px-3 rounded-full bg-black/40 backdrop-blur-md border border-white/10 text-[11px] font-mono text-white/80 shadow-lg">
             {currentIndex + 1} / {items.length}
           </div>
 
-          {/* 缩放比率胶囊控制条（支持一键复位与快捷步进） */}
           <div className="hidden sm:flex items-center rounded-full bg-black/40 backdrop-blur-md border border-white/10 p-0.5 shadow-lg">
             <button
               onClick={handleZoomOut}
@@ -818,7 +812,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             </button>
           </div>
 
-          {/* 详细信息面板切换按钮 */}
           <button
             onClick={() => setDrawerOpen((prev) => !prev)}
             title={drawerOpen ? '收起详情 (I)' : '查看详情 (I)'}
@@ -831,7 +824,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             <PanelRight className="size-4" strokeWidth={1.5} />
           </button>
 
-          {/* 新标签页打开原图 */}
           <button
             onClick={() => window.open(currentItem.url, '_blank')}
             title="在新标签页打开原图"
@@ -840,7 +832,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             <ExternalLink className="size-3.5" strokeWidth={1.5} />
           </button>
 
-          {/* 关闭预览按钮 */}
           <button
             onClick={handleRequestClose}
             title="关闭 (Esc)"
@@ -850,7 +841,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
           </button>
         </div>
 
-        {/* 中间大图舞台（水平滑动导轨，每个页面自适应撑满高度，纯平面呈现） */}
+        {/* 中间大图舞台 */}
         <div
           ref={stageRef}
           onPointerDown={handleStagePointerDown}
@@ -870,7 +861,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             }
           }}
         >
-          {/* 上一张按钮 */}
           {currentIndex > 0 && (
             <button
               onClick={(e) => {
@@ -884,7 +874,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             </button>
           )}
 
-          {/* 水平滑动主导轨：支持从缩略图切换时水平平滑滑入，以及拖拽切图 */}
+          {/* 水平滑动主导轨 */}
           <div
             className="relative flex h-full w-full items-center transform-gpu"
             style={{
@@ -960,7 +950,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             })}
           </div>
 
-          {/* 下一张按钮 */}
           {currentIndex < items.length - 1 && (
             <button
               onClick={(e) => {
@@ -974,10 +963,10 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             </button>
           )}
 
-          {/* Afilmory 风格右下角流式加载进度指示器 */}
+          {/* 右下角流式加载进度指示器 */}
           <LoadingIndicator ref={loadingIndicatorRef} />
 
-          {/* 底部悬浮快捷复位徽标（仅在放大后浮现） */}
+          {/* 底部悬浮快捷复位徽标 */}
           {scale > 1 && (
             <div
               onClick={(e) => e.stopPropagation()}
@@ -998,7 +987,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
           )}
         </div>
 
-        {/* 底部全宽自适应长条缩略图导轨（高度定标，纯色底轨） */}
+        {/* 底部缩略图导轨 */}
         <div
           className="w-full shrink-0 transition-all duration-200"
           style={{
@@ -1016,10 +1005,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         </div>
       </div>
 
-      {/* 
-        右侧照片元数据抽屉（DetailDrawer / Inspector）：
-        - 1:1 对齐 Afilmory 交互：支持平滑滑入滑出、分段控制、参数工整清单、外链代码与 InnerGlow
-      */}
+      {/* 右侧元数据抽屉 */}
       <DetailDrawer
         item={currentItem}
         isOpen={drawerOpen}
