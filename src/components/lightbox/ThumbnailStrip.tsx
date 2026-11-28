@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
+import React, { memo, useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { ImageItem } from '@/types';
 import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 
@@ -10,7 +10,7 @@ interface ThumbnailStripProps {
   accentHex?: string;
 }
 
-export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({
+export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
   items,
   currentIndex,
   onSelectIndex,
@@ -60,25 +60,34 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({
     return { offsets, widths, totalWidth: currentLeft };
   }, [items, thumbnailHeight]);
 
-  // 2. 虚拟化可视窗口计算：仅在 DOM 中挂载当前视窗内可见的 8~14 张缩略图（外加左右各 350px 缓冲）
-  // 彻底避免 50~500 张高清大图同时解码造成严重掉帧卡死
+  // 2. 虚拟化可视窗口计算：二分查找 O(log N) 定位首尾可见索引，彻底避免长列表全量遍历
   const visibleItems = useMemo(() => {
-    if (items.length === 0) return [];
+    const len = items.length;
+    if (len === 0) return [];
 
-    const buffer = 350; // 左右超量渲染缓冲区（px）
+    const buffer = 350;
     const minX = scrollLeft - buffer;
     const maxX = scrollLeft + containerWidth + buffer;
 
-    const visible: { index: number; item: ImageItem; left: number; width: number }[] = [];
-
-    for (let i = 0; i < items.length; i++) {
-      const left = offsets[i];
-      const width = widths[i];
-      const right = left + width;
-
-      if (right >= minX && left <= maxX) {
-        visible.push({ index: i, item: items[i], left, width });
+    // 二分查找第一个 right >= minX 的元素
+    let lo = 0;
+    let hi = len - 1;
+    let startIdx = len;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (offsets[mid] + widths[mid] >= minX) {
+        startIdx = mid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
       }
+    }
+
+    const visible: { index: number; item: ImageItem; left: number; width: number }[] = [];
+    for (let i = startIdx; i < len; i++) {
+      const left = offsets[i];
+      if (left > maxX) break;
+      visible.push({ index: i, item: items[i], left, width: widths[i] });
     }
 
     return visible;
@@ -96,19 +105,32 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({
     });
   }, []);
 
-  // 4. 当前选中照片变动时，平滑滚动至正中央
+  // 4. 当前选中照片变动时，用 rAF 合并滚动，跨屏距离大时直接跳转避免多轮 smooth 争抢
+  const centerRafRef = useRef<number | null>(null);
   useEffect(() => {
     const container = scrollRef.current;
     if (!container || currentIndex < 0 || currentIndex >= items.length) return;
 
-    const itemLeft = offsets[currentIndex];
-    const itemWidth = widths[currentIndex];
-    const centerPos = itemLeft + itemWidth / 2 - container.clientWidth / 2;
+    if (centerRafRef.current) cancelAnimationFrame(centerRafRef.current);
+    centerRafRef.current = requestAnimationFrame(() => {
+      centerRafRef.current = null;
+      const itemLeft = offsets[currentIndex];
+      const itemWidth = widths[currentIndex];
+      const targetLeft = Math.max(0, itemLeft + itemWidth / 2 - container.clientWidth / 2);
+      const distance = Math.abs(targetLeft - container.scrollLeft);
 
-    container.scrollTo({
-      left: Math.max(0, centerPos),
-      behavior: 'smooth',
+      container.scrollTo({
+        left: targetLeft,
+        behavior: distance > container.clientWidth * 1.5 ? 'auto' : 'smooth',
+      });
     });
+
+    return () => {
+      if (centerRafRef.current) {
+        cancelAnimationFrame(centerRafRef.current);
+        centerRafRef.current = null;
+      }
+    };
   }, [currentIndex, offsets, widths, items.length]);
 
   // 5. 鼠标滚轮转横向滚动（rAF 批量平滑提交，彻底消除卡顿与重绘风暴）
@@ -235,4 +257,6 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({
       </div>
     </div>
   );
-};
+});
+
+ThumbnailStrip.displayName = 'ThumbnailStrip';

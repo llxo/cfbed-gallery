@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useMemo, useState } from 'react';
 import { ImageItem } from '@/types';
 import { formatFileSize, copyToClipboard } from '@/lib/utils';
 import {
@@ -20,7 +20,7 @@ interface DetailDrawerProps {
   accentHex?: string;
 }
 
-export const DetailDrawer: React.FC<DetailDrawerProps> = ({
+export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
   item,
   isOpen,
   onClose,
@@ -37,31 +37,43 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     }
   };
 
-  // 格式化数据
-  const formatExt = (item.fileType?.split('/')[1] || item.fileName.split('.').pop() || 'JPEG').toUpperCase();
-  const fullDate = item.timestamp ? new Date(item.timestamp).toLocaleString('zh-CN', { hour12: false }) : '未知';
-  const megaPixels = item.width && item.height ? `${((item.width * item.height) / 1000000).toFixed(1)} MP` : null;
+  // 仅在抽屉展开时计算耗时的日期本地化与公约数，收起状态切图零开销
+  const meta = useMemo(() => {
+    if (!isOpen) return null;
+    const formatExt = (item.fileType?.split('/')[1] || item.fileName.split('.').pop() || 'JPEG').toUpperCase();
+    const fullDate = item.timestamp ? new Date(item.timestamp).toLocaleString('zh-CN', { hour12: false }) : '未知';
+    const megaPixels = item.width && item.height ? `${((item.width * item.height) / 1000000).toFixed(1)} MP` : null;
 
-  // 计算画面比例
-  const computeAspectRatio = () => {
-    if (!item.width || !item.height) return null;
-    const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
-    const divisor = gcd(item.width, item.height);
-    const aspectW = item.width / divisor;
-    const aspectH = item.height / divisor;
-    if (aspectW <= 21 && aspectH <= 21) {
-      return `${aspectW}:${aspectH}`;
+    let aspectRatioStr: string | null = null;
+    if (item.width && item.height) {
+      const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+      const divisor = gcd(item.width, item.height);
+      const aspectW = item.width / divisor;
+      const aspectH = item.height / divisor;
+      aspectRatioStr = aspectW <= 21 && aspectH <= 21 ? `${aspectW}:${aspectH}` : `${(item.width / item.height).toFixed(2)}:1`;
     }
-    return (item.width / item.height).toFixed(2) + ':1';
-  };
-  const aspectRatioStr = computeAspectRatio();
 
-  const fullUrl = item.url;
+    const fullUrl = item.url;
+    return {
+      formatExt,
+      fullDate,
+      megaPixels,
+      aspectRatioStr,
+      fullUrl,
+      markdownLink: `![${item.fileName}](${fullUrl})`,
+      htmlLink: `<img src="${fullUrl}" alt="${item.fileName}" />`,
+      bbcodeLink: `[img]${fullUrl}[/img]`,
+    };
+  }, [isOpen, item]);
 
-  // 外链格式（基于图床真实原生直链生成）
-  const markdownLink = `![${item.fileName}](${fullUrl})`;
-  const htmlLink = `<img src="${fullUrl}" alt="${item.fileName}" />`;
-  const bbcodeLink = `[img]${fullUrl}[/img]`;
+  const formatExt = meta?.formatExt || '';
+  const fullDate = meta?.fullDate || '';
+  const megaPixels = meta?.megaPixels || null;
+  const aspectRatioStr = meta?.aspectRatioStr || null;
+  const fullUrl = meta?.fullUrl || item.url;
+  const markdownLink = meta?.markdownLink || '';
+  const htmlLink = meta?.htmlLink || '';
+  const bbcodeLink = meta?.bbcodeLink || '';
 
   return (
     <>
@@ -93,16 +105,17 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
         className={`
           fixed md:relative z-50 flex flex-col text-[#f4f4f5] select-text
           inset-y-0 right-0 h-full h-screen max-h-screen shrink-0
-          border-l border-white/15 backdrop-blur-2xl
+          border-l border-white/15
           transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]
           ${
             isOpen
-              ? 'translate-x-0 w-84 min-w-[21rem] max-w-[88vw] md:max-w-none opacity-100'
+              ? 'translate-x-0 w-84 min-w-[21rem] max-w-[88vw] md:max-w-none opacity-100 backdrop-blur-2xl'
               : 'translate-x-full md:translate-x-0 md:w-0 md:min-w-0 opacity-0 md:border-l-0 overflow-hidden pointer-events-none'
           }
         `}
       >
-        {/* 内部固定宽度包装层（确保在伸缩动画过程中排版绝不挤压抖动） */}
+        {/* 内部固定宽度包装层（收起时不渲染内部重型 DOM，切图零负担） */}
+        {isOpen && meta && (
         <div className="relative flex flex-col h-full w-full min-w-[21rem] overflow-hidden">
           {/* Afilmory 官方 Inner Glow 内部高光层 */}
           <div
@@ -411,7 +424,10 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
             </section>
           </div>
         </div>
+        )}
       </aside>
     </>
   );
-};
+});
+
+DetailDrawer.displayName = 'DetailDrawer';

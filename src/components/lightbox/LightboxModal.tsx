@@ -1,6 +1,11 @@
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { ImageItem } from '@/types';
-import { extractImageBackdrop, extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
+import {
+  extractImageBackdrop,
+  extractBackdropFromImageElement,
+  getCachedBackdrop,
+  BackdropResult,
+} from '@/lib/color';
 import { getKnownAspectRatio } from '@/lib/dimension';
 import {
   getCachedBlobUrl,
@@ -101,6 +106,7 @@ interface LightboxSlideImageProps {
   item: ImageItem;
   isCurrent: boolean;
   loadingIndicatorRef: React.RefObject<LoadingIndicatorRef | null>;
+  onHighResReady?: (photoId: string, originalUrl: string, readableSrc: string) => void;
   frameRef?: React.Ref<HTMLDivElement>;
   style?: React.CSSProperties;
   onDoubleClick?: React.MouseEventHandler<HTMLDivElement>;
@@ -108,7 +114,16 @@ interface LightboxSlideImageProps {
 }
 
 const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
-  ({ item, isCurrent, loadingIndicatorRef, frameRef, style, onDoubleClick, onClick }) => {
+  ({
+    item,
+    isCurrent,
+    loadingIndicatorRef,
+    onHighResReady,
+    frameRef,
+    style,
+    onDoubleClick,
+    onClick,
+  }) => {
     const [previewFailed, setPreviewFailed] = useState(false);
     const hasThumbnail = Boolean(item.thumbnailUrl && !previewFailed);
 
@@ -245,6 +260,9 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
               if (el && el.complete && el.naturalWidth > 0 && !highResLoaded) {
                 markImageUrlLoaded(item.url);
                 setHighResLoaded(true);
+                if (isCurrent && !useDirectNoCors) {
+                  onHighResReady?.(item.id, item.url, highResSrc);
+                }
               }
             }}
             src={highResSrc}
@@ -256,6 +274,9 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
             onLoad={() => {
               markImageUrlLoaded(item.url);
               setHighResLoaded(true);
+              if (isCurrent && !useDirectNoCors) {
+                onHighResReady?.(item.id, item.url, highResSrc);
+              }
             }}
             onError={() => setHighResError(true)}
             className={`${
@@ -399,40 +420,50 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
     };
   }, []);
 
+  const swipeOffsetRef = useRef({ x: 0, y: 0 });
+  swipeOffsetRef.current = swipeOffset;
+
   const handleResetZoom = useCallback(() => {
+    if (
+      scaleRef.current === 1 &&
+      positionRef.current.x === 0 &&
+      positionRef.current.y === 0 &&
+      swipeOffsetRef.current.x === 0 &&
+      swipeOffsetRef.current.y === 0 &&
+      !isDraggingRef.current
+    ) {
+      return;
+    }
+    scaleRef.current = 1;
+    positionRef.current = { x: 0, y: 0 };
+    swipeOffsetRef.current = { x: 0, y: 0 };
     setScale(1);
     setPosition({ x: 0, y: 0 });
     setSwipeOffset({ x: 0, y: 0 });
-    scaleRef.current = 1;
-    positionRef.current = { x: 0, y: 0 };
     setIsDragging(false);
     setIsWheelZooming(false);
   }, []);
-
-  const currentFrame = useMemo(
-    () =>
-      computeContainedFrame(
-        currentItem,
-        originMetrics,
-        originRect,
-        initialOpenIndexRef.current === currentIndex
-      ),
-    [currentItem, originMetrics, originRect, currentIndex]
-  );
 
   const handleRequestClose = useCallback(() => {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
     setTransitionPhase('closing');
 
+    const closeFrame = computeContainedFrame(
+      currentItem,
+      originMetrics,
+      originRect,
+      initialOpenIndexRef.current === currentIndex
+    );
+
     const targetCard = document.querySelector(`[data-photo-id="${currentItem?.id}"]`);
     const targetImg = targetCard?.querySelector('img') || targetCard;
     const targetRect = targetImg?.getBoundingClientRect();
 
-    if (targetRect && targetRect.width > 0 && currentFrame.width > 0) {
+    if (targetRect && targetRect.width > 0 && closeFrame.width > 0) {
       const { scale: endScale, deltaX, deltaY } = computeFlipDelta(
         targetRect,
-        currentFrame.width
+        closeFrame.width
       );
       setMotionTransition(
         'transform 220ms cubic-bezier(0.16, 1, 0.3, 1), border-radius 220ms ease-out'
@@ -448,7 +479,7 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
     closeTimerRef.current = setTimeout(() => {
       onClose();
     }, 220);
-  }, [currentItem?.id, currentFrame.width, onClose]);
+  }, [currentItem, originMetrics, originRect, currentIndex, onClose]);
 
   const handleZoomIn = useCallback(() => {
     setScale((prev) => Math.min(Number((prev * 1.25).toFixed(2)), 6));
@@ -470,26 +501,24 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
     handleResetZoom();
   }, [currentIndex, handleResetZoom]);
 
-  // 双缓冲流光背景更新（同一张照片不重复触发）
+  // 双缓冲流光背景更新：优先读内存缓存/同源 DOM，否则等主图 blob 就绪后 0 流量提取，彻底消除切图二次 6MB 下载
   const currentBackdropPhotoIdRef = useRef<string | null>(
     initialBackdrop ? currentItem.id : null
   );
+  const currentPhotoIdRef = useRef<string>(currentItem.id);
+  currentPhotoIdRef.current = currentItem.id;
   const activeBufferRef = useRef<'A' | 'B'>('A');
   activeBufferRef.current = activeBuffer;
   const isFirstBackdropRef = useRef<boolean>(!initialBackdrop);
 
-  useEffect(() => {
-    if (!currentItem) return;
-    if (currentBackdropPhotoIdRef.current === currentItem.id) return;
+  const applyBackdropResult = useCallback((photoId: string, res: BackdropResult) => {
+    if (currentPhotoIdRef.current !== photoId) return;
+    if (currentBackdropPhotoIdRef.current === photoId) return;
+    currentBackdropPhotoIdRef.current = photoId;
+    setAccentRgb(res.accentRgb);
+    setAccentHex(res.accentHex);
 
-    let isCancelled = false;
-
-    const updateBuffer = (res: BackdropResult) => {
-      if (isCancelled) return;
-      currentBackdropPhotoIdRef.current = currentItem.id;
-      setAccentRgb(res.accentRgb);
-      setAccentHex(res.accentHex);
-
+    if (res.backdropUrl) {
       if (isFirstBackdropRef.current) {
         setBufferA(res.backdropUrl);
         setActiveBuffer('A');
@@ -505,23 +534,42 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
         setActiveBuffer(nextBuffer);
         activeBufferRef.current = nextBuffer;
       }
-    };
+    }
+  }, []);
 
-    const targetCard = document.querySelector(`[data-photo-id="${currentItem.id}"]`);
-    const cardImg = targetCard?.querySelector('img') as HTMLImageElement | null;
-    const syncBackdrop = cardImg ? extractBackdropFromImageElement(cardImg) : null;
+  useEffect(() => {
+    if (!currentItem) return;
+    if (currentBackdropPhotoIdRef.current === currentItem.id) return;
 
-    if (syncBackdrop) {
-      updateBuffer(syncBackdrop);
+    // 1. 优先命中内存缓存 (0ms)
+    const cached = getCachedBackdrop(currentItem.url);
+    if (cached) {
+      applyBackdropResult(currentItem.id, cached);
       return;
     }
 
-    extractImageBackdrop(currentItem.url).then(updateBuffer);
+    // 2. 尝试从同源/非污染网格卡片 DOM 中同步提取
+    const targetCard = document.querySelector(`[data-photo-id="${currentItem.id}"]`);
+    const cardImg = targetCard?.querySelector('img') as HTMLImageElement | null;
+    const syncBackdrop = cardImg
+      ? extractBackdropFromImageElement(cardImg, currentItem.url)
+      : null;
 
-    return () => {
-      isCancelled = true;
-    };
-  }, [currentItem?.id, currentItem?.url]);
+    if (syncBackdrop) {
+      applyBackdropResult(currentItem.id, syncBackdrop);
+    }
+    // 若无法同步提取（如跨源缩略图），将由 onHighResReady 复用主图已下载好的 blobUrl 提取，不再并发下载 6MB
+  }, [currentItem?.id, currentItem?.url, applyBackdropResult]);
+
+  const handleHighResReady = useCallback(
+    (photoId: string, originalUrl: string, readableSrc: string) => {
+      if (currentBackdropPhotoIdRef.current === photoId) return;
+      extractImageBackdrop(readableSrc, originalUrl).then((res) => {
+        applyBackdropResult(photoId, res);
+      });
+    },
+    [applyBackdropResult]
+  );
 
   const handlePrevious = useCallback(() => {
     if (currentIndex > 0) {
@@ -738,35 +786,36 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
         opacity: transitionPhase === 'closing' ? 0 : 1,
       }}
     >
-      {/* 双缓冲流光背景 */}
+      {/* 双缓冲流光背景（GPU 层隔离，避免轨道滑动触发重模糊） */}
       <div
         className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none bg-transparent transition-opacity duration-260"
         style={{
           opacity: transitionPhase === 'closing' ? 0 : 1,
+          contain: 'strict',
         }}
       >
         {bufferA && (
           <div
-            className="absolute inset-0 transition-opacity duration-700 ease-in-out"
+            className="absolute inset-0 transition-opacity duration-700 ease-in-out will-change-[opacity]"
             style={{ opacity: activeBuffer === 'A' ? 1 : 0 }}
           >
             <img
               src={bufferA}
               alt=""
-              className="h-full w-full object-cover scale-125 blur-3xl transform-gpu"
+              className="h-full w-full object-cover scale-125 blur-2xl transform-gpu"
             />
           </div>
         )}
 
         {bufferB && (
           <div
-            className="absolute inset-0 transition-opacity duration-700 ease-in-out"
+            className="absolute inset-0 transition-opacity duration-700 ease-in-out will-change-[opacity]"
             style={{ opacity: activeBuffer === 'B' ? 1 : 0 }}
           >
             <img
               src={bufferB}
               alt=""
-              className="h-full w-full object-cover scale-125 blur-3xl transform-gpu"
+              className="h-full w-full object-cover scale-125 blur-2xl transform-gpu"
             />
           </div>
         )}
@@ -887,27 +936,33 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
                   : 'transform 300ms cubic-bezier(0.16, 1, 0.3, 1)',
             }}
           >
-            {items.map((item, idx) => {
-              const isNear = Math.abs(idx - currentIndex) <= 2;
-              const isCurrent = idx === currentIndex;
+            {(() => {
+              // O(1) 滑动窗口：仅挂载当前 ±2 张（最多 5 个 DOM 节点），彻底避免大列表全量 Diff
+              const startIdx = Math.max(0, currentIndex - 2);
+              const endIdx = Math.min(items.length - 1, currentIndex + 2);
+              const windowSlides: React.ReactNode[] = [];
 
-              return (
-                <div
-                  key={item.id}
-                  style={{
-                    position: 'absolute',
-                    left: `${idx * 100}%`,
-                    top: 0,
-                    width: '100%',
-                    height: '100%',
-                  }}
-                  className="flex h-full w-full items-center justify-center p-0 overflow-hidden"
-                >
-                  {isNear && (
+              for (let idx = startIdx; idx <= endIdx; idx++) {
+                const item = items[idx];
+                const isCurrent = idx === currentIndex;
+
+                windowSlides.push(
+                  <div
+                    key={item.id}
+                    style={{
+                      position: 'absolute',
+                      left: `${idx * 100}%`,
+                      top: 0,
+                      width: '100%',
+                      height: '100%',
+                    }}
+                    className="flex h-full w-full items-center justify-center p-0 overflow-hidden"
+                  >
                     <LightboxSlideImage
                       item={item}
                       isCurrent={isCurrent}
                       loadingIndicatorRef={loadingIndicatorRef}
+                      onHighResReady={handleHighResReady}
                       frameRef={isCurrent ? imageRef : undefined}
                       onDoubleClick={isCurrent ? handleDoubleClick : undefined}
                       onClick={(e) => {
@@ -944,10 +999,12 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
                           : undefined
                       }
                     />
-                  )}
-                </div>
-              );
-            })}
+                  </div>
+                );
+              }
+
+              return windowSlides;
+            })()}
           </div>
 
           {currentIndex < items.length - 1 && (

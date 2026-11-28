@@ -19,15 +19,39 @@ function getCacheKey(url: string): string {
   return url;
 }
 
+export function getCachedBackdrop(url?: string): BackdropResult | null {
+  if (!url) return null;
+  return backdropCache.get(getCacheKey(url)) || null;
+}
+
+function isCanvasReadableImg(img: HTMLImageElement): boolean {
+  const src = img.currentSrc || img.src;
+  if (!src) return false;
+  if (src.startsWith('blob:') || src.startsWith('data:')) return true;
+  if (img.crossOrigin) return true;
+  if (typeof window !== 'undefined') {
+    try {
+      return new URL(src, window.location.href).origin === window.location.origin;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 /**
  * 同步从 DOM 中已加载渲染的 <img> 元素直接提取流光背景图与主色调
  * 0 毫秒极速完成，无需任何二次网络请求，点击瞬间即获全色背景
  */
-export function extractBackdropFromImageElement(img: HTMLImageElement): BackdropResult | null {
+export function extractBackdropFromImageElement(
+  img: HTMLImageElement,
+  cacheKeyOverride?: string
+): BackdropResult | null {
   try {
     if (!img.complete || img.naturalWidth === 0) return null;
+    if (!isCanvasReadableImg(img)) return null;
 
-    const cacheKey = getCacheKey(img.src);
+    const cacheKey = getCacheKey(cacheKeyOverride || img.src);
     if (backdropCache.has(cacheKey)) {
       return backdropCache.get(cacheKey)!;
     }
@@ -101,23 +125,28 @@ export function extractBackdropFromImageElement(img: HTMLImageElement): Backdrop
 }
 
 /**
- * 异步通过 URL 提取主色调与流光背景
+ * 异步通过 URL 提取主色调与流光背景（支持传入本地 blobUrl 避免二次下载大图）
  */
-export async function extractImageBackdrop(imgUrl: string): Promise<BackdropResult> {
-  const cacheKey = getCacheKey(imgUrl);
+export async function extractImageBackdrop(
+  imgUrl: string,
+  cacheKeyOverride?: string
+): Promise<BackdropResult> {
+  const cacheKey = getCacheKey(cacheKeyOverride || imgUrl);
   if (backdropCache.has(cacheKey)) {
     return backdropCache.get(cacheKey)!;
   }
 
   return new Promise((resolve) => {
     const fallbackResult: BackdropResult = {
-      backdropUrl: imgUrl,
+      backdropUrl: '',
       accentRgb: '120, 120, 128',
       accentHex: '#787880',
     };
 
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!imgUrl.startsWith('blob:') && !imgUrl.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
 
     img.onload = () => {
       try {
