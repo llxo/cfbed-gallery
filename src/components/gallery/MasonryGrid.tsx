@@ -1,4 +1,4 @@
-import React, { useMemo, useEffect, useState, useRef } from 'react';
+import React, { memo, useMemo, useEffect, useState, useRef } from 'react';
 import { ImageItem } from '@/types';
 import { PhotoCard } from './PhotoCard';
 import { Image as ImageIcon } from 'lucide-react';
@@ -20,7 +20,7 @@ interface MasonryGridProps {
   ) => void;
 }
 
-export const MasonryGrid: React.FC<MasonryGridProps> = ({
+export const MasonryGrid: React.FC<MasonryGridProps> = memo(({
   items,
   loading = false,
   loadingMore = false,
@@ -172,4 +172,6 @@ export const MasonryGrid: React.FC<MasonryGridProps> = ({
       </div>
     </div>
   );
-};
+});
+
+MasonryGrid.displayName = 'MasonryGrid';

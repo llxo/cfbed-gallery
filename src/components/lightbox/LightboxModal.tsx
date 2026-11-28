@@ -181,35 +181,48 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
       }
 
       let cancelled = false;
-      const loader = new LightboxImageLoader();
+      let loader: LightboxImageLoader | null = null;
+      let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
-      loader
-        .load(item.url, {
-          onStateUpdate: (state) => {
-            if (!cancelled) {
-              loadingIndicatorRef.current?.updateLoadingState(state);
+      const startLoad = () => {
+        if (cancelled) return;
+        loader = new LightboxImageLoader();
+        loader
+          .load(item.url, {
+            onStateUpdate: (state) => {
+              if (!cancelled) {
+                loadingIndicatorRef.current?.updateLoadingState(state);
+              }
+            },
+          })
+          .then((res) => {
+            if (cancelled) return;
+            if (res.blobSrc) {
+              setUseDirectNoCors(false);
+              setResolvedHighResSrc(res.blobSrc);
+            } else if (res.fallbackToDirect) {
+              setUseDirectNoCors(true);
+              setResolvedHighResSrc(item.url);
             }
-          },
-        })
-        .then((res) => {
-          if (cancelled) return;
-          if (res.blobSrc) {
-            setUseDirectNoCors(false);
-            setResolvedHighResSrc(res.blobSrc);
-          } else if (res.fallbackToDirect) {
-            setUseDirectNoCors(true);
-            setResolvedHighResSrc(item.url);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setHighResError(true);
-          }
-        });
+          })
+          .catch(() => {
+            if (!cancelled) {
+              setHighResError(true);
+            }
+          });
+      };
+
+      // 开启缩略图时已有清晰底图，连按快速切图先防抖 150ms 再拉取 6MB 原图，避免中间张无效下载
+      if (hasThumbnail && !isImageUrlLoaded(item.url)) {
+        settleTimer = setTimeout(startLoad, 150);
+      } else {
+        startLoad();
+      }
 
       return () => {
         cancelled = true;
-        loader.abort();
+        if (settleTimer) clearTimeout(settleTimer);
+        loader?.abort();
         loadingIndicatorRef.current?.resetLoadingState();
       };
     }, [isCurrent, item.url, hasThumbnail, loadingIndicatorRef]);
@@ -501,45 +514,55 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
     handleResetZoom();
   }, [currentIndex, handleResetZoom]);
 
-  // 双缓冲流光背景更新：优先读内存缓存/同源 DOM，否则等主图 blob 就绪后 0 流量提取，彻底消除切图二次 6MB 下载
-  const currentBackdropPhotoIdRef = useRef<string | null>(
-    initialBackdrop ? currentItem.id : null
+  // 双缓冲流光背景更新：优先读内存缓存/缩略图直出，绝不阻塞等待 6MB 原图
+  const backdropBufferPhotoIdRef = useRef<string | null>(
+    initialBackdrop?.backdropUrl ? currentItem.id : null
   );
+  const finalAccentPhotoIdRef = useRef<string | null>(null);
   const currentPhotoIdRef = useRef<string>(currentItem.id);
   currentPhotoIdRef.current = currentItem.id;
   const activeBufferRef = useRef<'A' | 'B'>('A');
   activeBufferRef.current = activeBuffer;
-  const isFirstBackdropRef = useRef<boolean>(!initialBackdrop);
+  const isFirstBackdropRef = useRef<boolean>(!initialBackdrop?.backdropUrl);
 
-  const applyBackdropResult = useCallback((photoId: string, res: BackdropResult) => {
-    if (currentPhotoIdRef.current !== photoId) return;
-    if (currentBackdropPhotoIdRef.current === photoId) return;
-    currentBackdropPhotoIdRef.current = photoId;
-    setAccentRgb(res.accentRgb);
-    setAccentHex(res.accentHex);
+  const pushBackdropToBuffer = useCallback((photoId: string, backdropUrl: string) => {
+    if (!backdropUrl || currentPhotoIdRef.current !== photoId) return;
+    if (backdropBufferPhotoIdRef.current === photoId) return;
+    backdropBufferPhotoIdRef.current = photoId;
 
-    if (res.backdropUrl) {
-      if (isFirstBackdropRef.current) {
-        setBufferA(res.backdropUrl);
-        setActiveBuffer('A');
-        activeBufferRef.current = 'A';
-        isFirstBackdropRef.current = false;
+    if (isFirstBackdropRef.current) {
+      setBufferA(backdropUrl);
+      setActiveBuffer('A');
+      activeBufferRef.current = 'A';
+      isFirstBackdropRef.current = false;
+    } else {
+      const nextBuffer = activeBufferRef.current === 'A' ? 'B' : 'A';
+      if (nextBuffer === 'B') {
+        setBufferB(backdropUrl);
       } else {
-        const nextBuffer = activeBufferRef.current === 'A' ? 'B' : 'A';
-        if (nextBuffer === 'B') {
-          setBufferB(res.backdropUrl);
-        } else {
-          setBufferA(res.backdropUrl);
-        }
-        setActiveBuffer(nextBuffer);
-        activeBufferRef.current = nextBuffer;
+        setBufferA(backdropUrl);
       }
+      setActiveBuffer(nextBuffer);
+      activeBufferRef.current = nextBuffer;
     }
   }, []);
 
+  const applyBackdropResult = useCallback(
+    (photoId: string, res: BackdropResult) => {
+      if (currentPhotoIdRef.current !== photoId) return;
+      finalAccentPhotoIdRef.current = photoId;
+      setAccentRgb(res.accentRgb);
+      setAccentHex(res.accentHex);
+      if (res.backdropUrl) {
+        pushBackdropToBuffer(photoId, res.backdropUrl);
+      }
+    },
+    [pushBackdropToBuffer]
+  );
+
   useEffect(() => {
     if (!currentItem) return;
-    if (currentBackdropPhotoIdRef.current === currentItem.id) return;
+    if (finalAccentPhotoIdRef.current === currentItem.id) return;
 
     // 1. 优先命中内存缓存 (0ms)
     const cached = getCachedBackdrop(currentItem.url);
@@ -557,13 +580,18 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
 
     if (syncBackdrop) {
       applyBackdropResult(currentItem.id, syncBackdrop);
+      return;
     }
-    // 若无法同步提取（如跨源缩略图），将由 onHighResReady 复用主图已下载好的 blobUrl 提取，不再并发下载 6MB
-  }, [currentItem?.id, currentItem?.url, applyBackdropResult]);
+
+    // 3. 缩略图模式下，立即以已缓存的缩略图直出流光背景，绝不等 6MB 原图
+    if (currentItem.thumbnailUrl) {
+      pushBackdropToBuffer(currentItem.id, currentItem.thumbnailUrl);
+    }
+  }, [currentItem?.id, currentItem?.url, currentItem?.thumbnailUrl, applyBackdropResult, pushBackdropToBuffer]);
 
   const handleHighResReady = useCallback(
     (photoId: string, originalUrl: string, readableSrc: string) => {
-      if (currentBackdropPhotoIdRef.current === photoId) return;
+      if (finalAccentPhotoIdRef.current === photoId) return;
       extractImageBackdrop(readableSrc, originalUrl).then((res) => {
         applyBackdropResult(photoId, res);
       });

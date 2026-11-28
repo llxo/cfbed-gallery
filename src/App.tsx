@@ -351,7 +351,7 @@ export default function App() {
   };
 
   // 触发解锁（已登录时从 /public 直接切回主站，未登录时拉起密码弹窗）
-  const handleOpenUnlock = () => {
+  const handleOpenUnlock = useCallback(() => {
     if (isUnlocked) {
       if (typeof window !== 'undefined') {
         window.history.pushState({}, '', '/');
@@ -360,14 +360,52 @@ export default function App() {
     } else {
       setUnlockModalOpen(true);
     }
-  };
+  }, [isUnlocked]);
 
   // 锁定退出回调
-  const handleLockSession = () => {
+  const handleLockSession = useCallback(() => {
     setIsUnlocked(false);
     setSettingsOpen(false);
     setItems([]);
-  };
+  }, []);
+
+  const itemsRef = useRef<ImageItem[]>(items);
+  itemsRef.current = items;
+
+  const handleRefresh = useCallback(() => {
+    loadImages(true, 0);
+  }, [loadImages]);
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
+
+  const handlePreview = useCallback(
+    (
+      item: ImageItem,
+      sourceRect?: DOMRect,
+      metrics?: { naturalWidth: number; naturalHeight: number },
+      backdrop?: BackdropResult | null
+    ) => {
+      const index = itemsRef.current.findIndex((i) => i.id === item.id);
+      setActivePhotoIndex(index !== -1 ? index : 0);
+      setTransitionOriginRect(sourceRect || null);
+      setTransitionMetrics(metrics || null);
+      setInitialBackdrop(backdrop || null);
+    },
+    []
+  );
+
+  const handleCloseLightbox = useCallback(() => {
+    setActivePhotoIndex(null);
+    setTransitionOriginRect(null);
+    setTransitionMetrics(null);
+    setInitialBackdrop(null);
+  }, []);
+
+  const handleLightboxIndexChange = useCallback((newIndex: number) => {
+    setActivePhotoIndex(newIndex);
+  }, []);
 
   // 0. 初始化探测会话时的极简暗黑占位屏（防白闪烁）
   if (isCheckingAuth) {
@@ -395,8 +433,8 @@ export default function App() {
         onToggleRecursive={setRecursive}
         onViewModeChange={setViewMode}
         onSearchChange={setSearch}
-        onRefresh={() => loadImages(true, 0)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onRefresh={handleRefresh}
+        onOpenSettings={handleOpenSettings}
         onOpenUnlock={handleOpenUnlock}
       />
 
@@ -436,13 +474,7 @@ export default function App() {
           loadingMore={loadingMore}
           hasMore={hasMore}
           onLoadMore={handleLoadMore}
-          onPreview={(item, sourceRect, metrics, backdrop) => {
-            const index = items.findIndex((i) => i.id === item.id);
-            setActivePhotoIndex(index !== -1 ? index : 0);
-            setTransitionOriginRect(sourceRect || null);
-            setTransitionMetrics(metrics || null);
-            setInitialBackdrop(backdrop || null);
-          }}
+          onPreview={handlePreview}
         />
       </main>
 
@@ -454,13 +486,8 @@ export default function App() {
         originRect={transitionOriginRect}
         originMetrics={transitionMetrics}
         initialBackdrop={initialBackdrop}
-        onClose={() => {
-          setActivePhotoIndex(null);
-          setTransitionOriginRect(null);
-          setTransitionMetrics(null);
-          setInitialBackdrop(null);
-        }}
-        onIndexChange={(newIndex) => setActivePhotoIndex(newIndex)}
+        onClose={handleCloseLightbox}
+        onIndexChange={handleLightboxIndexChange}
       />
 
       {/* 管理设置弹窗 */}

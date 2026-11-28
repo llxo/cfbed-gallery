@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { memo, useState, useRef, useEffect } from 'react';
 import { ImageItem } from '@/types';
 import { formatFileSize, formatTimestamp, copyToClipboard } from '@/lib/utils';
 import { extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
@@ -65,7 +65,7 @@ function unobserveCard(el: Element) {
   }
 }
 
-export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
+export const PhotoCard: React.FC<PhotoCardProps> = memo(({ item, onPreview }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
 
@@ -210,7 +210,16 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
         const rect = (imgEl || cardRef.current)?.getBoundingClientRect();
         const naturalWidth = imgEl?.naturalWidth || item.width || 0;
         const naturalHeight = imgEl?.naturalHeight || item.height || 0;
-        const backdrop = imgEl ? extractBackdropFromImageElement(imgEl) : null;
+        const extracted = imgEl ? extractBackdropFromImageElement(imgEl, item.url) : null;
+        const backdrop =
+          extracted ||
+          (item.thumbnailUrl
+            ? {
+                backdropUrl: item.thumbnailUrl,
+                accentRgb: '120, 120, 128',
+                accentHex: '#787880',
+              }
+            : null);
         onPreview?.(item, rect, { naturalWidth, naturalHeight }, backdrop);
       }}
       style={{
@@ -339,4 +348,6 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
       )}
     </div>
   );
-};
+});
+
+PhotoCard.displayName = 'PhotoCard';
