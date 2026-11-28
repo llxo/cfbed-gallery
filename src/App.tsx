@@ -74,11 +74,18 @@ export default function App() {
   const [initialBackdrop, setInitialBackdrop] = useState<BackdropResult | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
-  // 单页分页批次：100 张
+  // 单页分页批次：100 张；后台静默预拉取最多 10 页（超出部分触底按需加载，防止大库击穿 BFF）
   const PAGE_SIZE = 100;
+  const MAX_BACKGROUND_PAGES = 10;
 
   // 后台自驱动数据汇流控制器（Afilmory 级无感长卷核心）
   const ingestionAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      ingestionAbortRef.current?.abort();
+    };
+  }, []);
 
   // 初始化：向服务端发起安全会话探测并同步图床真实基地址
   useEffect(() => {
@@ -114,8 +121,9 @@ export default function App() {
       signal: AbortSignal
     ) => {
       let offset = initialOffset;
+      let pagesFetched = 0;
 
-      while (!signal.aborted) {
+      while (!signal.aborted && pagesFetched < MAX_BACKGROUND_PAGES) {
         try {
           const isNoFolder = targetDir === NO_FOLDER_DIR;
           const queryDir = isNoFolder ? '' : targetDir;
@@ -130,9 +138,12 @@ export default function App() {
               recursive: queryRecursive,
             },
             mode,
+            signal,
           });
 
           if (signal.aborted) break;
+
+          pagesFetched += 1;
 
           let fetchedItems = res.items;
           if (isNoFolder) {
@@ -201,7 +212,10 @@ export default function App() {
             recursive: queryRecursive,
           },
           mode,
+          signal: currentSignal ?? undefined,
         });
+
+        if (currentSignal?.aborted) return;
 
         let fetchedItems = res.items;
         if (isNoFolder) {
@@ -265,6 +279,9 @@ export default function App() {
           setCurrentDir(firstAllowed);
         }
       } catch (err: any) {
+        if (err?.name === 'AbortError' || currentSignal?.aborted) {
+          return;
+        }
         console.error('加载画廊失败:', err);
 
         // 401 会话失效：重新拉起锁屏门禁
@@ -339,8 +356,12 @@ export default function App() {
     }
   }, [loading, loadingMore, hasMore, loadImages, items.length]);
 
-  // 解锁回调
-  const handleUnlock = () => {
+  // 解锁回调：同步已认证状态下的服务端 apiBase，再切入主站管理态
+  const handleUnlock = async () => {
+    const status = await getServerStatus();
+    if (status.apiBase) {
+      apiClient.setServerApiBase(status.apiBase);
+    }
     setIsUnlocked(true);
     setUnlockModalOpen(false);
     // 若在 /public 路径下完成解锁，平滑切入主站管理态

@@ -63,8 +63,6 @@ export interface FilterOptions {
 
 export interface ServerStatus {
   configured: boolean;
-  hasBase: boolean;
-  hasToken: boolean;
   hasPassword: boolean;
   authenticated: boolean;
   apiBase: string;

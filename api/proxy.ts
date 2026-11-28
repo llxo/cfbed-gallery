@@ -5,5 +5,7 @@ export const config = {
 };
 
 export default async function handler(request: Request): Promise<Response> {
-  return handleRequest(request, process.env as Record<string, string>);
+  return handleRequest(request, process.env as Record<string, string>, {
+    trustPlatform: 'vercel',
+  });
 }

@@ -49,6 +49,12 @@ export class ApiClient {
       credentials: 'include', // 关键：自动携带同源 HttpOnly 签名会话 Cookie
     });
 
+    // 公开模式下由 /api/public/list 成功响应按需同步上游图床直连基地址
+    const headerApiBase = response.headers.get('X-Cfbed-Api-Base');
+    if (headerApiBase && !this.serverApiBase) {
+      this.setServerApiBase(headerApiBase);
+    }
+
     if (!response.ok) {
       let errorMsg = `HTTP 错误 ${response.status}: ${response.statusText}`;
       let errorJson: any = null;
@@ -185,6 +191,7 @@ export class ApiClient {
     count?: number;
     filters?: Partial<FilterOptions>;
     mode?: GalleryMode;
+    signal?: AbortSignal;
   } = {}): Promise<{
     items: ImageItem[];
     directories: string[];
@@ -192,7 +199,7 @@ export class ApiClient {
     totalCount: number;
     hasMore: boolean;
   }> {
-    const { start = 0, count = 100, filters = {}, mode = 'admin' } = params;
+    const { start = 0, count = 100, filters = {}, mode = 'admin', signal } = params;
     const query = new URLSearchParams();
 
     query.set('start', String(start));
@@ -223,7 +230,7 @@ export class ApiClient {
       endpoint = `/api/manage/list?${query.toString()}`;
     }
 
-    const data = await this.request<BackendListResponse>(endpoint);
+    const data = await this.request<BackendListResponse>(endpoint, { signal });
     const items = (data.files || []).map((f) => this.transformRecord(f));
     const directories = data.directories || [];
     const allowedDirs = data.allowedDirs || [];

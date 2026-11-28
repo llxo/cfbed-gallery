@@ -79,8 +79,6 @@ export async function getServerStatus(): Promise<ServerStatus> {
     if (!res.ok) {
       return {
         configured: false,
-        hasBase: false,
-        hasToken: false,
         hasPassword: false,
         authenticated: false,
         apiBase: '',
@@ -90,8 +88,6 @@ export async function getServerStatus(): Promise<ServerStatus> {
   } catch {
     return {
       configured: false,
-      hasBase: false,
-      hasToken: false,
       hasPassword: false,
       authenticated: false,
       apiBase: '',

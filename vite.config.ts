@@ -30,25 +30,47 @@ export default defineConfig(({ mode }) => {
               const host = req.headers.host || 'localhost:5173';
               const fullUrl = `${protocol}://${host}${url}`;
 
-              // 收集请求流 Buffer
+              // 收集请求流 Buffer（限制最大 1MB 防止本地开发 OOM）
+              const MAX_DEV_BODY_BYTES = 1024 * 1024;
               let bodyBuffer: Buffer | undefined;
               if (req.method !== 'GET' && req.method !== 'HEAD') {
                 const chunks: Buffer[] = [];
+                let totalBytes = 0;
                 for await (const chunk of req) {
-                  chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+                  const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+                  totalBytes += buf.byteLength;
+                  if (totalBytes > MAX_DEV_BODY_BYTES) {
+                    res.statusCode = 413;
+                    res.setHeader('content-type', 'application/json; charset=utf-8');
+                    res.end(JSON.stringify({ error: '请求体过大' }));
+                    return;
+                  }
+                  chunks.push(buf);
                 }
                 bodyBuffer = Buffer.concat(chunks);
               }
+
+              // 客户端断开时联动中止上游请求
+              const reqAbortController = new AbortController();
+              req.on('close', () => {
+                if (!res.writableEnded) {
+                  reqAbortController.abort();
+                }
+              });
 
               // 构造标准 Web Request
               const webReq = new Request(fullUrl, {
                 method: req.method,
                 headers: req.headers as any,
                 body: bodyBuffer,
+                signal: reqAbortController.signal,
               });
 
-              // 调用统一边缘服务核心
-              const webRes = await handleRequest(webReq, process.env as Record<string, string>);
+              // 调用统一边缘服务核心（显式传入本机 socket IP）
+              const webRes = await handleRequest(webReq, process.env as Record<string, string>, {
+                trustPlatform: 'node',
+                clientIp: req.socket?.remoteAddress || '127.0.0.1',
+              });
 
               // 回写状态与标头
               res.statusCode = webRes.status;
