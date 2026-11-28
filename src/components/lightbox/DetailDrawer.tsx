@@ -93,12 +93,6 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
       */}
       <aside
         style={{
-          isolation: 'isolate',
-          WebkitFontSmoothing: 'antialiased',
-          MozOsxFontSmoothing: 'grayscale',
-          textRendering: 'optimizeLegibility',
-          backgroundImage:
-            'linear-gradient(155deg, rgba(32, 32, 38, 0.48) 0%, rgba(16, 16, 20, 0.65) 100%)',
           boxShadow:
             '0 0 40px rgba(0, 0, 0, 0.5), inset 1px 0 0 rgba(255, 255, 255, 0.12), -1px 0 0 rgba(255, 255, 255, 0.05)',
         }}
@@ -109,14 +103,26 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = memo(({
           transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]
           ${
             isOpen
-              ? 'translate-x-0 w-84 min-w-[21rem] max-w-[88vw] md:max-w-none opacity-100 backdrop-blur-2xl'
+              ? 'translate-x-0 w-84 min-w-[21rem] max-w-[88vw] md:max-w-none opacity-100'
               : 'translate-x-full md:translate-x-0 md:w-0 md:min-w-0 opacity-0 md:border-l-0 overflow-hidden pointer-events-none'
           }
         `}
       >
+        {/* 独立毛玻璃背景层：与文字内容隔离，避免合成层亚像素发虚 */}
+        {isOpen && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 backdrop-blur-2xl"
+            style={{
+              backgroundImage:
+                'linear-gradient(155deg, rgba(32, 32, 38, 0.48) 0%, rgba(16, 16, 20, 0.65) 100%)',
+            }}
+          />
+        )}
+
         {/* 内部固定宽度包装层（收起时不渲染内部重型 DOM，切图零负担） */}
         {isOpen && meta && (
-        <div className="relative flex flex-col h-full w-full min-w-[21rem] overflow-hidden">
+        <div className="relative z-10 flex flex-col h-full w-full min-w-[21rem] overflow-hidden">
           {/* Afilmory 官方 Inner Glow 内部高光层 */}
           <div
             className="pointer-events-none absolute inset-0 z-0"

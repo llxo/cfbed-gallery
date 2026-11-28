@@ -53,10 +53,6 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
     <div
       style={{
         background: 'radial-gradient(ellipse at 50% 30%, #1a1a24 0%, #0c0c0f 55%, #08080a 100%)',
-        isolation: 'isolate',
-        WebkitFontSmoothing: 'antialiased',
-        MozOsxFontSmoothing: 'grayscale',
-        textRendering: 'optimizeLegibility',
       }}
       className="fixed inset-0 z-50 flex items-center justify-center px-4 selection:bg-white/20 select-none overflow-hidden"
     >

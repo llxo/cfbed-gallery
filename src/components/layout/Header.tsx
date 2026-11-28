@@ -100,7 +100,7 @@ export const Header: React.FC<HeaderProps> = memo(({
   }, [directories, folderSearch]);
 
   return (
-    <header className="fixed top-0 inset-x-0 z-40 h-12 w-full bg-transparent antialiased pointer-events-none select-none">
+    <header className="fixed top-0 inset-x-0 z-40 h-12 w-full bg-transparent pointer-events-none select-none">
       {/* Afilmory 渐进式毛玻璃（向下滑落融入底图） */}
       <LinearBlur
         className="pointer-events-none absolute inset-x-0 top-0 z-[-1] h-16"

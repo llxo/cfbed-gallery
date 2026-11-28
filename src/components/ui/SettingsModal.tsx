@@ -12,7 +12,7 @@ import {
   ThumbnailWidth,
 } from '@/lib/thumbnail';
 import { ServerStatus } from '@/types';
-import { X, Check, Globe, Key, Shield, Copy, LogOut, ExternalLink, Cpu, Image as ImageIcon, RotateCcw } from 'lucide-react';
+import { X, Check, Globe, Copy, LogOut, ExternalLink, Image as ImageIcon, RotateCcw } from 'lucide-react';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -98,231 +98,218 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onClick={onClose}
       />
 
-      {/* 弹窗主体：Afilmory 高透光微光玻璃架构 */}
+      {/* 弹窗主体：玻璃背景层与文本滚动层分离，避免合成层亚像素模糊 */}
       <div
-        style={{
-          isolation: 'isolate',
-          WebkitFontSmoothing: 'antialiased',
-          MozOsxFontSmoothing: 'grayscale',
-          textRendering: 'optimizeLegibility',
-          backgroundImage:
-            'linear-gradient(155deg, rgba(32, 32, 38, 0.88) 0%, rgba(16, 16, 20, 0.94) 100%)',
-          boxShadow:
-            '0 30px 80px -15px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.18)',
-        }}
-        className="relative w-full max-w-sm max-h-[90vh] overflow-y-auto overflow-x-hidden rounded-3xl border border-white/15 p-6 backdrop-blur-2xl"
+        className="relative w-full max-w-[420px] rounded-3xl shadow-[0_30px_80px_-15px_rgba(0,0,0,0.9),0_0_0_1px_rgba(255,255,255,0.12)]"
       >
-        {/* 顶部微光 Inner Glow */}
+        {/* 独立毛玻璃背景层 */}
         <div
-          className="pointer-events-none absolute inset-0 z-0"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-3xl border border-white/15 backdrop-blur-2xl"
           style={{
-            background:
-              'linear-gradient(135deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.02) 35%, transparent 100%)',
+            backgroundImage:
+              'linear-gradient(155deg, rgba(32, 32, 38, 0.90) 0%, rgba(16, 16, 20, 0.96) 100%)',
+            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.16)',
           }}
         />
 
-        {/* 顶部标题与关闭 */}
-        <div className="relative z-10 flex items-center justify-between border-b border-white/10 pb-4">
-          <div className="flex items-center gap-2">
-            <span className="size-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
-            <h2 className="text-sm font-semibold tracking-tight text-white">设置</h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="flex size-7 items-center justify-center rounded-lg text-white/50 transition-colors hover:bg-white/10 hover:text-white"
-          >
-            <X className="size-4" strokeWidth={1.5} />
-          </button>
-        </div>
+        {/* 顶部微光 Inner Glow */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-3xl"
+          style={{
+            background:
+              'linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.015) 35%, transparent 100%)',
+          }}
+        />
 
-        {/* 模块 1：公开链接 */}
-        <div className="relative z-10 mt-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3.5 space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-white/90">
-              <ExternalLink className="size-3.5 text-white/50" />
-              <span>公开访问链接</span>
+        {/* 清晰前景内容与滚动层 */}
+        <div className="relative z-10 max-h-[90vh] overflow-y-auto overflow-x-hidden p-5 sm:p-6">
+          {/* 顶部标题与关闭 */}
+          <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
+            <div className="flex items-center gap-2.5">
+              <span className="size-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
+              <h2 className="text-[15px] leading-5 font-semibold tracking-tight text-white">设置</h2>
             </div>
             <button
               type="button"
-              onClick={handleCopyPublicUrl}
-              className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/20 transition-colors"
+              onClick={onClose}
+              aria-label="关闭设置"
+              className="flex size-7 items-center justify-center rounded-lg text-white/60 transition-colors hover:bg-white/10 hover:text-white"
             >
-              {copiedUrl ? (
-                <>
-                  <Check className="size-3 text-emerald-400" />
-                  <span className="text-emerald-400">已复制</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="size-3" />
-                  <span>复制</span>
-                </>
-              )}
+              <X className="size-4" strokeWidth={1.5} />
             </button>
           </div>
-          <p className="rounded-xl border border-white/8 bg-black/40 px-3 py-2 font-mono text-[11px] text-zinc-300 truncate select-all">
-            {publicUrl}
-          </p>
-          <span className="block text-[11px] text-zinc-400">
-            只读访问已开放的相册内容。
-          </span>
-        </div>
 
-        {/* 模块 2：缩略图加载 */}
-        <div className="relative z-10 mt-3.5 rounded-2xl border border-white/10 bg-white/[0.04] p-3.5 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-white/90">
-                <ImageIcon className="size-3.5 text-white/50" />
-                <span>缩略图模式</span>
+          {/* 模块 1：公开链接 */}
+          <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-[13px] leading-5 font-medium text-white/95">
+                <ExternalLink className="size-3.5 text-zinc-400" />
+                <span>公开访问链接</span>
               </div>
-              <p className="mt-0.5 text-[11px] text-zinc-400 leading-relaxed">
+              <button
+                type="button"
+                onClick={handleCopyPublicUrl}
+                className="flex h-7 items-center gap-1.5 rounded-lg border border-white/12 bg-white/10 px-2.5 text-xs leading-4 font-medium text-white hover:bg-white/20 transition-colors"
+              >
+                {copiedUrl ? (
+                  <>
+                    <Check className="size-3 text-emerald-400" />
+                    <span className="text-emerald-400">已复制</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="size-3" />
+                    <span>复制</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <p className="rounded-xl border border-white/10 bg-black/45 px-3 py-2 font-mono text-xs leading-5 text-zinc-200 truncate select-all">
+              {publicUrl}
+            </p>
+            <p className="text-xs leading-[18px] text-zinc-400">
+              只读访问已开放的相册内容。
+            </p>
+          </div>
+
+          {/* 模块 2：缩略图加载 */}
+          <div className="mt-3.5 rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-3">
+            <div>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-[13px] leading-5 font-medium text-white/95">
+                  <ImageIcon className="size-3.5 text-zinc-400" />
+                  <span>缩略图模式</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={thumbSettings.enabled}
+                  onClick={handleToggleThumbnail}
+                  className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full border transition-colors duration-200 ${
+                    thumbSettings.enabled
+                      ? 'border-emerald-400/40 bg-emerald-500/85'
+                      : 'border-white/15 bg-white/10'
+                  }`}
+                >
+                  <span
+                    className={`inline-block size-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                      thumbSettings.enabled ? 'translate-x-[19px]' : 'translate-x-[2px]'
+                    }`}
+                  />
+                </button>
+              </div>
+              <p className="mt-1.5 text-xs leading-[18px] text-zinc-400">
                 瀑布流与胶片条加载缩略图，灯箱先显缩略图再加载原图。
               </p>
             </div>
+
+            {thumbSettings.enabled && (
+              <div className="flex items-center justify-between border-t border-white/8 pt-3 text-xs leading-5">
+                <span className="text-zinc-300">目标宽度</span>
+                <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/35 p-0.5">
+                  {THUMBNAIL_WIDTH_OPTIONS.map((w) => {
+                    const active = thumbSettings.width === w;
+                    return (
+                      <button
+                        key={w}
+                        type="button"
+                        onClick={() => handleSelectWidth(w)}
+                        className={`rounded-md px-2.5 py-0.5 font-mono text-xs leading-5 tabular-nums transition-colors ${
+                          active
+                            ? 'bg-white/20 text-white font-medium'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {w}px
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 本月用量计数 */}
+            <div className="border-t border-white/8 pt-3 space-y-2">
+              <div className="flex items-center justify-between text-xs leading-5">
+                <span className="text-zinc-300">
+                  本月用量 <span className="font-mono tabular-nums text-zinc-400">({usageStats.month})</span>
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono tabular-nums text-zinc-100">
+                    {usageStats.uniqueCount} / {usageStats.limit}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetUsage}
+                    title="重置本月本地计数"
+                    className="flex h-6 items-center gap-1 rounded-md border border-white/10 bg-white/[0.06] px-2 text-[11px] leading-4 text-zinc-300 hover:bg-white/15 hover:text-white transition-colors"
+                  >
+                    <RotateCcw className="size-3" />
+                    <span>重置</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${usageBarColor}`}
+                  style={{ width: `${usageRatio}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-xs leading-4 text-zinc-400">
+                <span>
+                  累计加载 <span className="font-mono tabular-nums text-zinc-200">{usageStats.totalRequests}</span> 次
+                </span>
+                {usageStats.fallbackCount > 0 && (
+                  <span>
+                    回退原图 <span className="font-mono tabular-nums text-zinc-200">{usageStats.fallbackCount}</span> 次
+                  </span>
+                )}
+              </div>
+              <p className="text-xs leading-[18px] text-zinc-400/85">
+                仅记录当前浏览器本月去重缩略图请求数，供参考，实际以 Cloudflare 控制台为准。
+              </p>
+            </div>
+          </div>
+
+          {/* 模块 3：图床地址 */}
+          <div className="mt-3.5 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-xs leading-5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2 text-zinc-400 shrink-0">
+                <Globe className="size-3.5" />
+                <span>图床地址</span>
+              </span>
+              <span
+                className="font-mono text-zinc-200 text-xs leading-5 truncate max-w-[210px]"
+                title={status?.apiBase || '未配置'}
+              >
+                {status?.apiBase || '未配置'}
+              </span>
+            </div>
+          </div>
+
+          {/* 底部操作 */}
+          <div className="mt-4 pt-3.5 border-t border-white/10 flex items-center justify-between">
             <button
               type="button"
-              role="switch"
-              aria-checked={thumbSettings.enabled}
-              onClick={handleToggleThumbnail}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-200 ${
-                thumbSettings.enabled
-                  ? 'border-emerald-400/40 bg-emerald-500/80'
-                  : 'border-white/15 bg-white/10'
-              }`}
+              onClick={handleLock}
+              className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs leading-4 text-amber-400/90 hover:bg-amber-400/10 hover:text-amber-300 transition-colors font-medium"
             >
-              <span
-                className={`inline-block size-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                  thumbSettings.enabled ? 'translate-x-4.5' : 'translate-x-0.5'
-                }`}
-              />
+              <LogOut className="size-3.5" />
+              <span>锁定</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-white/12 bg-white/10 px-4 py-1.5 text-xs leading-5 font-medium text-white hover:bg-white/20 transition-colors"
+            >
+              关闭
             </button>
           </div>
-
-          {thumbSettings.enabled && (
-            <div className="flex items-center justify-between border-t border-white/8 pt-2.5 text-xs">
-              <span className="text-zinc-400">目标宽度</span>
-              <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/30 p-0.5">
-                {THUMBNAIL_WIDTH_OPTIONS.map((w) => {
-                  const active = thumbSettings.width === w;
-                  return (
-                    <button
-                      key={w}
-                      type="button"
-                      onClick={() => handleSelectWidth(w)}
-                      className={`rounded-md px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                        active
-                          ? 'bg-white/20 text-white font-medium'
-                          : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      {w}px
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* 本月用量计数 */}
-          <div className="border-t border-white/8 pt-2.5 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-zinc-400">
-                本月用量 ({usageStats.month})
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-zinc-200">
-                  {usageStats.uniqueCount} / {usageStats.limit}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleResetUsage}
-                  title="重置本月本地计数"
-                  className="flex items-center gap-0.5 rounded-md border border-white/10 bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-white/15 hover:text-white transition-colors"
-                >
-                  <RotateCcw className="size-2.5" />
-                  <span>重置</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${usageBarColor}`}
-                style={{ width: `${usageRatio}%` }}
-              />
-            </div>
-
-            <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono">
-              <span>累计加载 {usageStats.totalRequests} 次</span>
-              {usageStats.fallbackCount > 0 && (
-                <span>回退原图 {usageStats.fallbackCount} 次</span>
-              )}
-            </div>
-            <p className="text-[10px] text-zinc-500 leading-relaxed">
-              仅记录当前浏览器本月去重缩略图请求数，供参考，实际以 Cloudflare 控制台为准。
-            </p>
-          </div>
-        </div>
-
-        {/* 模块 3：运行状态 */}
-        <div className="relative z-10 mt-3.5 space-y-2.5 rounded-2xl border border-white/10 bg-white/[0.04] p-3.5 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-zinc-400">
-              <Globe className="size-3.5" />
-              <span>图床地址</span>
-            </span>
-            <span
-              className="font-mono text-zinc-200 text-xs truncate max-w-[170px]"
-              title={status?.apiBase || '未配置'}
-            >
-              {status?.apiBase || '未配置'}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-zinc-400">
-              <Cpu className="size-3.5" />
-              <span>图片链路</span>
-            </span>
-            <span className="font-mono text-emerald-400 text-xs">原生直连（零中转）</span>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-zinc-400">
-              <Key className="size-3.5" />
-              <span>API Token</span>
-            </span>
-            <span className="font-mono text-emerald-400 text-xs">服务端托管</span>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-zinc-400">
-              <Shield className="size-3.5" />
-              <span>安全鉴权</span>
-            </span>
-            <span className="font-mono text-emerald-400 text-xs">HttpOnly Cookie</span>
-          </div>
-        </div>
-
-        {/* 底部操作 */}
-        <div className="relative z-10 mt-4.5 pt-3.5 border-t border-white/10 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={handleLock}
-            className="flex items-center gap-1.5 text-xs text-amber-400/90 hover:text-amber-300 transition-colors font-medium"
-          >
-            <LogOut className="size-3.5" />
-            <span>锁定</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-white/10 bg-white/10 px-4 py-1.5 text-xs font-medium text-white hover:bg-white/20 transition-colors"
-          >
-            关闭
-          </button>
         </div>
       </div>
     </div>
