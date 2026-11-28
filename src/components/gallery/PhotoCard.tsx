@@ -3,6 +3,7 @@ import { ImageItem } from '@/types';
 import { formatFileSize, formatTimestamp, copyToClipboard } from '@/lib/utils';
 import { extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
 import { getKnownAspectRatio, saveKnownDimensions } from '@/lib/dimension';
+import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 import { Copy, Check, ExternalLink, Tag } from 'lucide-react';
 
 interface PhotoCardProps {
@@ -81,9 +82,14 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
   const [loaded, setLoaded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
 
-  // 追踪上一次的照片 ID，只有照片真正替换时才重置加载态
+  // 追踪上一次的照片 ID 与缩略图 URL，保证切换或配置变更时状态准确复位
   const currentPhotoIdRef = useRef(item.id);
+  const currentThumbUrlRef = useRef(item.thumbnailUrl);
+  const recordedThumbSrcRef = useRef<string | null>(null);
+
+  const activeSrc = !thumbFailed && item.thumbnailUrl ? item.thumbnailUrl : item.url;
 
   // 监听卡片进入/移出视口缓冲（1000px）
   useEffect(() => {
@@ -99,19 +105,30 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
     };
   }, []);
 
-  // 只有当 item.id 真正切换成不同照片时才重置加载与比例，杜绝重渲染或分页加载时误重置 loaded 导致被骨架屏遮挡
+  // 当 item.id 切换或缩略图配置切换时同步状态
   useEffect(() => {
-    if (currentPhotoIdRef.current !== item.id) {
+    const idChanged = currentPhotoIdRef.current !== item.id;
+    const thumbChanged = currentThumbUrlRef.current !== item.thumbnailUrl;
+    if (!idChanged && !thumbChanged) return;
+
+    if (idChanged) {
       currentPhotoIdRef.current = item.id;
       setLoaded(false);
-      setError(false);
       const initialAspect =
         item.aspectRatio ||
         (item.width && item.height ? item.width / item.height : undefined) ||
         getKnownAspectRatio(item.id, item.url);
       setAspectRatio(initialAspect);
     }
-  }, [item.id, item.url, item.aspectRatio, item.width, item.height]);
+
+    if (thumbChanged) {
+      currentThumbUrlRef.current = item.thumbnailUrl;
+    }
+
+    setThumbFailed(false);
+    setError(false);
+    recordedThumbSrcRef.current = null;
+  }, [item.id, item.url, item.thumbnailUrl, item.aspectRatio, item.width, item.height]);
 
   // 缓存自愈机制：检查图片 DOM 是否早已完成加载（complete），彻底解决浏览器缓存命中时不触发合成 onLoad 导致的永久骨架屏遮挡
   useEffect(() => {
@@ -119,12 +136,16 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
       setLoaded(true);
+      if (activeSrc === item.thumbnailUrl && recordedThumbSrcRef.current !== activeSrc) {
+        recordedThumbSrcRef.current = activeSrc;
+        recordThumbnailRequest(item.id);
+      }
       const realAspect = saveKnownDimensions(item.id, item.url, img.naturalWidth, img.naturalHeight);
       if (!aspectRatio || Math.abs(aspectRatio - realAspect) > 0.05) {
         setAspectRatio(realAspect);
       }
     }
-  }, [isInViewport, item.id, item.url, aspectRatio]);
+  }, [isInViewport, item.id, item.url, item.thumbnailUrl, activeSrc, aspectRatio]);
 
   // 超时安全兜底：针对年久失修、弱网或无合成事件触发的图片，2.5s 后强制掀开骨架屏遮罩，露出真实图片
   useEffect(() => {
@@ -145,6 +166,10 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     setLoaded(true);
     const img = e.currentTarget;
+    if (activeSrc === item.thumbnailUrl && recordedThumbSrcRef.current !== activeSrc) {
+      recordedThumbSrcRef.current = activeSrc;
+      recordThumbnailRequest(item.id);
+    }
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
       const realAspect = saveKnownDimensions(item.id, item.url, img.naturalWidth, img.naturalHeight);
       // 若原先无元数据，或元数据与真实图片比例偏差较大时，修正为真实天然比例并写入持久化记忆池
@@ -206,18 +231,27 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ item, onPreview }) => {
             imgRef.current = el;
             if (el && el.complete && el.naturalWidth > 0 && !loaded) {
               setLoaded(true);
+              if (activeSrc === item.thumbnailUrl && recordedThumbSrcRef.current !== activeSrc) {
+                recordedThumbSrcRef.current = activeSrc;
+                recordThumbnailRequest(item.id);
+              }
               const realAspect = saveKnownDimensions(item.id, item.url, el.naturalWidth, el.naturalHeight);
               if (!aspectRatio || Math.abs(aspectRatio - realAspect) > 0.05) {
                 setAspectRatio(realAspect);
               }
             }
           }}
-          src={item.url}
+          src={activeSrc}
           alt={item.fileName}
           loading="lazy"
           decoding="async"
           onLoad={handleImageLoad}
           onError={() => {
+            if (!thumbFailed && item.thumbnailUrl) {
+              recordThumbnailFallback();
+              setThumbFailed(true);
+              return;
+            }
             setError(true);
             setLoaded(true);
           }}

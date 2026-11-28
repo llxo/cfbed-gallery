@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { ImageItem } from '@/types';
+import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 
 interface ThumbnailStripProps {
   items: ImageItem[];
@@ -20,6 +21,8 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({
   const [scrollLeft, setScrollLeft] = useState(0);
   const [containerWidth, setContainerWidth] = useState(1200);
   const [isMobile, setIsMobile] = useState(false);
+  const [failedThumbUrls, setFailedThumbUrls] = useState<Set<string>>(() => new Set());
+  const recordedThumbUrlsRef = useRef<Set<string>>(new Set());
 
   // 视口尺寸监听
   useEffect(() => {
@@ -171,6 +174,8 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({
         >
           {visibleItems.map(({ index: idx, item, left, width }) => {
             const isActive = idx === currentIndex;
+            const useThumb = Boolean(item.thumbnailUrl && !failedThumbUrls.has(item.thumbnailUrl));
+            const stripSrc = useThumb ? item.thumbnailUrl! : item.url;
 
             return (
               <div
@@ -200,11 +205,26 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({
                   }`}
                 >
                   <img
-                    src={item.url}
+                    src={stripSrc}
                     alt={item.fileName}
-                    crossOrigin="anonymous"
                     loading="lazy"
                     draggable={false}
+                    onLoad={() => {
+                      if (useThumb && item.thumbnailUrl && !recordedThumbUrlsRef.current.has(item.thumbnailUrl)) {
+                        recordedThumbUrlsRef.current.add(item.thumbnailUrl);
+                        recordThumbnailRequest(item.id);
+                      }
+                    }}
+                    onError={() => {
+                      if (useThumb && item.thumbnailUrl) {
+                        recordThumbnailFallback();
+                        setFailedThumbUrls((prev) => {
+                          const next = new Set(prev);
+                          next.add(item.thumbnailUrl!);
+                          return next;
+                        });
+                      }
+                    }}
                     className="h-full w-full object-cover pointer-events-none select-none transition-transform duration-300 group-hover:scale-105"
                   />
                 </button>

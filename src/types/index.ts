@@ -1,6 +1,7 @@
 export interface ImageItem {
   id: string;             // 唯一文件名，如 "1792846950004_6giq.jpg"
-  url: string;            // 图片直链
+  url: string;            // 原图直链
+  thumbnailUrl?: string;  // 按需缩略图直链（开启缩略图模式时生成）
   fileName: string;       // 原始/显示文件名
   fileType: string;       // 媒体 MIME 类型，如 "image/jpeg"
   sizeMB: number;         // 大小 (MB)

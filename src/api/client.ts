@@ -1,6 +1,7 @@
 import { BackendFileRecord, BackendListResponse, DirectoryNode, FilterOptions, GalleryMode, ImageItem } from '@/types';
 import { getStoredCdnUrl } from '@/lib/storage';
 import { getKnownAspectRatio, saveKnownDimensions } from '@/lib/dimension';
+import { buildThumbnailUrl, getThumbnailSettings } from '@/lib/thumbnail';
 
 export class ApiClient {
   private customCdnUrl: string = '';
@@ -130,11 +131,18 @@ export class ApiClient {
       aspectRatio = getKnownAspectRatio(id, directUrl);
     }
 
+    const fileType = meta.FileType || (raw as any).fileType || 'image/jpeg';
+    const thumbSettings = getThumbnailSettings();
+    const thumbnailUrl = thumbSettings.enabled
+      ? buildThumbnailUrl(baseUrl, id, thumbSettings.width, fileType)
+      : undefined;
+
     return {
       id,
       url: directUrl,
+      thumbnailUrl,
       fileName: meta.FileName || (raw as any).fileName || id,
-      fileType: meta.FileType || (raw as any).fileType || 'image/jpeg',
+      fileType,
       sizeMB: parseFloat(meta.FileSize || (raw as any).fileSize || '0'),
       timestamp: Number(meta.TimeStamp || (raw as any).timeStamp || 0),
       tags: Array.isArray(meta.Tags) ? meta.Tags : [],
@@ -144,6 +152,20 @@ export class ApiClient {
       height: parsedH,
       aspectRatio,
     };
+  }
+
+  /**
+   * 根据当前缩略图设置，实时更新已有列表项的 thumbnailUrl（无需重新拉取列表）
+   */
+  public applyThumbnailSettings(items: ImageItem[]): ImageItem[] {
+    const baseUrl = this.getUpstreamBaseUrl();
+    const thumbSettings = getThumbnailSettings();
+    return items.map((item) => ({
+      ...item,
+      thumbnailUrl: thumbSettings.enabled
+        ? buildThumbnailUrl(baseUrl, item.id, thumbSettings.width, item.fileType)
+        : undefined,
+    }));
   }
 
   /**

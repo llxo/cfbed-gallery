@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { ImageItem } from '@/types';
 import { extractImageBackdrop, extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
 import { getKnownAspectRatio } from '@/lib/dimension';
+import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 import { DetailDrawer } from './DetailDrawer';
 import { ThumbnailStrip } from './ThumbnailStrip';
 import {
@@ -14,6 +15,119 @@ import {
   ZoomOut,
   RotateCcw,
 } from 'lucide-react';
+
+interface LightboxSlideImageProps {
+  item: ImageItem;
+  isCurrent: boolean;
+  frameRef?: React.Ref<HTMLDivElement>;
+  style?: React.CSSProperties;
+  onDoubleClick?: React.MouseEventHandler<HTMLDivElement>;
+  onClick?: React.MouseEventHandler<HTMLDivElement>;
+}
+
+const LightboxSlideImage: React.FC<LightboxSlideImageProps> = ({
+  item,
+  isCurrent,
+  frameRef,
+  style,
+  onDoubleClick,
+  onClick,
+}) => {
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [highResLoaded, setHighResLoaded] = useState(false);
+  const [highResError, setHighResError] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+  const recordedPreviewRef = useRef<string | null>(null);
+  const highResImgRef = useRef<HTMLImageElement | null>(null);
+
+  const hasThumbnail = Boolean(item.thumbnailUrl && !previewFailed);
+
+  useEffect(() => {
+    setPreviewFailed(false);
+    recordedPreviewRef.current = null;
+  }, [item.id, item.thumbnailUrl]);
+
+  useEffect(() => {
+    setHighResLoaded(false);
+    setHighResError(false);
+    setShowHint(false);
+  }, [item.id, item.url]);
+
+  useEffect(() => {
+    if (!hasThumbnail || !isCurrent || highResLoaded || highResError) {
+      setShowHint(false);
+      return;
+    }
+    const el = highResImgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setHighResLoaded(true);
+      return;
+    }
+    const timer = setTimeout(() => setShowHint(true), 250);
+    return () => clearTimeout(timer);
+  }, [hasThumbnail, isCurrent, highResLoaded, highResError]);
+
+  return (
+    <div
+      ref={frameRef}
+      onDoubleClick={onDoubleClick}
+      onClick={onClick}
+      className="relative h-full w-full select-none pointer-events-auto transform-gpu"
+      style={style}
+    >
+      {/* 缩略图预览层（跟随 Afilmory 渐进加载策略：先以缓存缩略图秒开，高清层就绪后再平滑覆盖） */}
+      {hasThumbnail && (
+        <img
+          src={item.thumbnailUrl}
+          alt={item.fileName}
+          draggable={false}
+          onLoad={() => {
+            if (item.thumbnailUrl && recordedPreviewRef.current !== item.thumbnailUrl) {
+              recordedPreviewRef.current = item.thumbnailUrl;
+              recordThumbnailRequest(item.id);
+            }
+          }}
+          onError={() => {
+            recordThumbnailFallback();
+            setPreviewFailed(true);
+          }}
+          className="h-full w-full object-contain select-none block pointer-events-none"
+        />
+      )}
+
+      {/* 原图高清层：开启缩略图时仅当前张加载原图，未开启时沿用近邻预加载 */}
+      {(!hasThumbnail || isCurrent) && !highResError && (
+        <img
+          ref={(el) => {
+            highResImgRef.current = el;
+            if (el && el.complete && el.naturalWidth > 0 && !highResLoaded) {
+              setHighResLoaded(true);
+            }
+          }}
+          src={item.url}
+          alt={item.fileName}
+          crossOrigin="anonymous"
+          draggable={false}
+          onLoad={() => setHighResLoaded(true)}
+          onError={() => setHighResError(true)}
+          className={`${
+            hasThumbnail
+              ? `absolute inset-0 transition-opacity duration-200 ${highResLoaded ? 'opacity-100' : 'opacity-0'}`
+              : ''
+          } h-full w-full object-contain select-none block pointer-events-none`}
+        />
+      )}
+
+      {/* 极简原图加载提示（仅原图下载超过 250ms 时显现） */}
+      {hasThumbnail && isCurrent && !highResLoaded && !highResError && showHint && (
+        <div className="pointer-events-none absolute bottom-4 left-4 z-20 flex items-center gap-1.5 rounded-full border border-white/10 bg-black/45 px-2.5 py-1 text-[10px] text-white/70 backdrop-blur-md">
+          <span className="size-2 rounded-full border border-white/30 border-t-white/90 animate-spin" />
+          <span>加载原图中</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface LightboxModalProps {
   items: ImageItem[];
@@ -64,7 +178,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   const posStartRef = useRef({ x: 0, y: 0 });
   const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const imageRef = useRef<HTMLImageElement>(null);
+  const imageRef = useRef<HTMLDivElement>(null);
 
   const currentItem = items[currentIndex] as ImageItem | undefined;
   const isFirstRender = useRef(true);
@@ -769,18 +883,15 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
                   className="flex h-full w-full items-center justify-center p-0 overflow-hidden"
                 >
                   {isNear && (
-                    <img
-                      ref={isCurrent ? imageRef : undefined}
-                      src={item.url}
-                      alt={item.fileName}
-                      crossOrigin="anonymous"
-                      draggable={false}
+                    <LightboxSlideImage
+                      item={item}
+                      isCurrent={isCurrent}
+                      frameRef={isCurrent ? imageRef : undefined}
                       onDoubleClick={isCurrent ? handleDoubleClick : undefined}
                       onClick={(e) => {
                         e.stopPropagation();
                         if (hasDraggedRef.current) return;
                       }}
-                      className="h-full w-full object-contain select-none block pointer-events-auto transform-gpu"
                       style={
                         isCurrent
                           ? {

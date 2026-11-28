@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient } from '@/api/client';
 import { getServerStatus } from '@/lib/storage';
+import { subscribeThumbnailSettings } from '@/lib/thumbnail';
 import { DirectoryNode, GalleryMode, ImageItem, NO_FOLDER_DIR } from '@/types';
 import { Header } from '@/components/layout/Header';
 import { MasonryGrid } from '@/components/gallery/MasonryGrid';
@@ -86,6 +87,7 @@ export default function App() {
       if (!mounted) return;
       if (status.apiBase) {
         apiClient.setServerApiBase(status.apiBase);
+        setItems((prev) => (prev.length > 0 ? apiClient.applyThumbnailSettings(prev) : prev));
       }
       setIsUnlocked(status.authenticated);
       setIsCheckingAuth(false);
@@ -93,6 +95,13 @@ export default function App() {
     return () => {
       mounted = false;
     };
+  }, []);
+
+  // 监听缩略图配置变更，即时同步已加载图片列表的 thumbnailUrl
+  useEffect(() => {
+    return subscribeThumbnailSettings(() => {
+      setItems((prev) => (prev.length > 0 ? apiClient.applyThumbnailSettings(prev) : prev));
+    });
   }, []);
 
   // 后台自驱动静默全量汇流管道（首屏秒开后，自动连续拉齐当前目录下所有照片元数据，彻底杜绝翻页停顿与割裂感）
