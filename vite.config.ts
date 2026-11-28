@@ -50,10 +50,10 @@ export default defineConfig(({ mode }) => {
                 bodyBuffer = Buffer.concat(chunks);
               }
 
-              // 客户端断开时联动中止上游请求
+              // 客户端断开时联动中止上游请求（Node HTTP 需监听 res close 且未完成写出，避免 req body 读完即误触发）
               const reqAbortController = new AbortController();
-              req.on('close', () => {
-                if (!res.writableEnded) {
+              res.on('close', () => {
+                if (!res.writableFinished) {
                   reqAbortController.abort();
                 }
               });

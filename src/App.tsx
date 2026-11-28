@@ -80,6 +80,7 @@ export default function App() {
 
   // 后台自驱动数据汇流控制器（Afilmory 级无感长卷核心）
   const ingestionAbortRef = useRef<AbortController | null>(null);
+  const isBackgroundIngestingRef = useRef<boolean>(false);
 
   useEffect(() => {
     return () => {
@@ -122,58 +123,65 @@ export default function App() {
     ) => {
       let offset = initialOffset;
       let pagesFetched = 0;
+      isBackgroundIngestingRef.current = true;
 
-      while (!signal.aborted && pagesFetched < MAX_BACKGROUND_PAGES) {
-        try {
-          const isNoFolder = targetDir === NO_FOLDER_DIR;
-          const queryDir = isNoFolder ? '' : targetDir;
-          const queryRecursive = isNoFolder ? false : targetRecursive;
+      try {
+        while (!signal.aborted && pagesFetched < MAX_BACKGROUND_PAGES) {
+          try {
+            const isNoFolder = targetDir === NO_FOLDER_DIR;
+            const queryDir = isNoFolder ? '' : targetDir;
+            const queryRecursive = isNoFolder ? false : targetRecursive;
 
-          const res = await apiClient.fetchImages({
-            start: offset,
-            count: PAGE_SIZE,
-            filters: {
-              dir: queryDir,
-              search: targetSearch.trim(),
-              recursive: queryRecursive,
-            },
-            mode,
-            signal,
-          });
+            const res = await apiClient.fetchImages({
+              start: offset,
+              count: PAGE_SIZE,
+              filters: {
+                dir: queryDir,
+                search: targetSearch.trim(),
+                recursive: queryRecursive,
+              },
+              mode,
+              signal,
+            });
 
-          if (signal.aborted) break;
+            if (signal.aborted) break;
 
-          pagesFetched += 1;
+            pagesFetched += 1;
 
-          let fetchedItems = res.items;
-          if (isNoFolder) {
-            fetchedItems = fetchedItems.filter(
-              (item) => !item.directory || item.directory === '' || item.directory === '/'
-            );
-          }
+            let fetchedItems = res.items;
+            if (isNoFolder) {
+              fetchedItems = fetchedItems.filter(
+                (item) => !item.directory || item.directory === '' || item.directory === '/'
+              );
+            }
 
-          if (fetchedItems.length === 0) break;
+            if (res.items.length === 0) break;
 
-          setItems((prev) => {
-            const existing = new Set(prev.map((i) => i.id));
-            const fresh = fetchedItems.filter((i) => !existing.has(i.id));
-            return fresh.length > 0 ? [...prev, ...fresh] : prev;
-          });
+            if (fetchedItems.length > 0) {
+              setItems((prev) => {
+                const existing = new Set(prev.map((i) => i.id));
+                const fresh = fetchedItems.filter((i) => !existing.has(i.id));
+                return fresh.length > 0 ? [...prev, ...fresh] : prev;
+              });
+            }
 
-          setTotalCount(res.totalCount);
-          setHasMore(res.hasMore);
-          offset += fetchedItems.length;
+            setTotalCount(res.totalCount);
+            setHasMore(res.hasMore);
+            offset += res.items.length;
 
-          if (!res.hasMore) {
+            if (!res.hasMore) {
+              break;
+            }
+
+            // 保持极小安全间隔（60ms），平滑吞吐，避免瞬时占满单域名网络管道
+            await new Promise((resolve) => setTimeout(resolve, 60));
+          } catch {
+            // 静默吞吐中断（如切换目录或网络抖动），退出管道，由前台安全保底
             break;
           }
-
-          // 保持极小安全间隔（60ms），平滑吞吐，避免瞬时占满单域名网络管道
-          await new Promise((resolve) => setTimeout(resolve, 60));
-        } catch {
-          // 静默吞吐中断（如切换目录或网络抖动），退出管道，由前台安全保底
-          break;
         }
+      } finally {
+        isBackgroundIngestingRef.current = false;
       }
     },
     [mode]
@@ -228,7 +236,11 @@ export default function App() {
         if (isInitial) {
           setItems(fetchedItems);
         } else {
-          setItems((prev) => [...prev, ...fetchedItems]);
+          setItems((prev) => {
+            const existing = new Set(prev.map((i) => i.id));
+            const fresh = fetchedItems.filter((i) => !existing.has(i.id));
+            return fresh.length > 0 ? [...prev, ...fresh] : prev;
+          });
         }
 
         // 维护增量全集目录列表，确保进入具体文件夹后顶部下拉框中的其他文件夹绝不丢失
@@ -254,7 +266,7 @@ export default function App() {
         // 首屏秒出后，自启动后台静默汇流管道：在用户刚浏览前几张时，后台自动把全集照片元数据拉齐
         if (isInitial && res.hasMore && currentSignal) {
           startBackgroundIngestion(
-            fetchedItems.length,
+            res.items.length,
             targetDir,
             search,
             recursive,
@@ -349,9 +361,9 @@ export default function App() {
     loadImages(true, 0);
   }, [loadImages, isCheckingAuth, isVisitorRoute, isUnlocked]);
 
-  // 加载更多（触底自动无限滚动）
+  // 加载更多（触底或灯箱/底栏临近末尾时自动无限滚动）
   const handleLoadMore = useCallback(() => {
-    if (!loading && !loadingMore && hasMore) {
+    if (!loading && !loadingMore && hasMore && !isBackgroundIngestingRef.current) {
       loadImages(false, items.length);
     }
   }, [loading, loadingMore, hasMore, loadImages, items.length]);
@@ -463,7 +475,7 @@ export default function App() {
       <main className="w-full p-[4px]">
         {/* 错误提示 */}
         {error && (
-          <div className="my-2 mx-1 flex items-center justify-between rounded-xl border border-red-500/20 bg-red-950/30 p-3 text-xs text-red-200 backdrop-blur-md">
+          <div className="mt-13 mb-2 mx-1 flex items-center justify-between rounded-xl border border-red-500/20 bg-red-950/30 p-3 text-xs text-red-200 backdrop-blur-md">
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
               <span>{error}</span>
@@ -488,9 +500,10 @@ export default function App() {
           </div>
         )}
 
-        {/* 紧密 4px 瀑布流画卷 */}
+        {/* 紧密 4px 瀑布流画卷 / 紧凑列表视图 */}
         <MasonryGrid
           items={items}
+          viewMode={viewMode}
           loading={loading}
           loadingMore={loadingMore}
           hasMore={hasMore}
@@ -504,6 +517,9 @@ export default function App() {
         items={items}
         currentIndex={activePhotoIndex ?? 0}
         isOpen={activePhotoIndex !== null}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={handleLoadMore}
         originRect={transitionOriginRect}
         originMetrics={transitionMetrics}
         initialBackdrop={initialBackdrop}

@@ -1,13 +1,15 @@
 import React, { memo, useMemo, useEffect, useState, useRef } from 'react';
 import { ImageItem } from '@/types';
 import { PhotoCard } from './PhotoCard';
-import { Image as ImageIcon } from 'lucide-react';
+import { Image as ImageIcon, Copy, Check, ExternalLink } from 'lucide-react';
 import { getKnownAspectRatio } from '@/lib/dimension';
+import { copyToClipboard, formatFileSize, formatTimestamp } from '@/lib/utils';
 
-import { BackdropResult } from '@/lib/color';
+import { BackdropResult, extractBackdropFromImageElement } from '@/lib/color';
 
 interface MasonryGridProps {
   items: ImageItem[];
+  viewMode?: 'masonry' | 'list';
   loading?: boolean;
   loadingMore?: boolean;
   hasMore?: boolean;
@@ -22,12 +24,14 @@ interface MasonryGridProps {
 
 export const MasonryGrid: React.FC<MasonryGridProps> = memo(({
   items,
+  viewMode = 'masonry',
   loading = false,
   loadingMore = false,
   hasMore = false,
   onLoadMore,
   onPreview,
 }) => {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   // 底部无限滚动哨兵元素引用
   const sentinelRef = useRef<HTMLDivElement>(null);
 
@@ -146,18 +150,112 @@ export const MasonryGrid: React.FC<MasonryGridProps> = memo(({
     );
   }
 
+  const handleCopyListUrl = async (e: React.MouseEvent, item: ImageItem) => {
+    e.stopPropagation();
+    const ok = await copyToClipboard(item.url);
+    if (ok) {
+      setCopiedId(item.id);
+      setTimeout(() => setCopiedId((prev) => (prev === item.id ? null : prev)), 1800);
+    }
+  };
+
   return (
     <div className="w-full">
-      {/* 严格等宽 4px 像素级等距瀑布流画卷 */}
-      <div className="flex w-full items-start gap-[4px]">
-        {columns.map((colItems, colIdx) => (
-          <div key={colIdx} className="flex flex-1 flex-col gap-[4px]">
-            {colItems.map((item) => (
-              <PhotoCard key={item.id} item={item} onPreview={onPreview} />
-            ))}
-          </div>
-        ))}
-      </div>
+      {viewMode === 'list' ? (
+        <div className="mx-auto max-w-5xl pt-12 px-1 sm:px-2 space-y-1.5">
+          {items.map((item) => {
+            const thumbSrc = item.thumbnailUrl || item.url;
+            const ext = (item.fileType?.split('/')[1] || item.fileName.split('.').pop() || 'IMG').toUpperCase();
+            return (
+              <div
+                key={item.id}
+                data-photo-id={item.id}
+                onClick={(e) => {
+                  const imgEl = e.currentTarget.querySelector('img');
+                  const rect = (imgEl || e.currentTarget).getBoundingClientRect();
+                  const backdrop = imgEl ? extractBackdropFromImageElement(imgEl, item.url) : null;
+                  onPreview?.(
+                    item,
+                    rect,
+                    {
+                      naturalWidth: imgEl?.naturalWidth || item.width || 0,
+                      naturalHeight: imgEl?.naturalHeight || item.height || 0,
+                    },
+                    backdrop
+                  );
+                }}
+                className="group flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-2 cursor-pointer transition-colors hover:border-white/15 hover:bg-white/[0.06]"
+              >
+                <div className="relative size-12 sm:size-14 shrink-0 overflow-hidden rounded-lg bg-[#141416] border border-white/10">
+                  <img
+                    src={thumbSrc}
+                    alt={item.fileName}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs sm:text-sm font-medium text-white/90">
+                    {item.fileName}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-white/45 font-mono">
+                    <span>{ext}</span>
+                    {item.width && item.height && (
+                      <>
+                        <span>·</span>
+                        <span>{item.width}×{item.height}</span>
+                      </>
+                    )}
+                    <span>·</span>
+                    <span>{formatFileSize(item.sizeMB)}</span>
+                    {item.timestamp > 0 && (
+                      <>
+                        <span className="hidden sm:inline">·</span>
+                        <span className="hidden sm:inline font-sans">{formatTimestamp(item.timestamp)}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                  <button
+                    type="button"
+                    onClick={(e) => handleCopyListUrl(e, item)}
+                    title={copiedId === item.id ? '已复制直链' : '复制直链'}
+                    className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-white/70 hover:bg-white/15 hover:text-white transition-colors"
+                  >
+                    {copiedId === item.id ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      window.open(item.url, '_blank');
+                    }}
+                    title="新标签页打开原图"
+                    className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-white/70 hover:bg-white/15 hover:text-white transition-colors"
+                  >
+                    <ExternalLink className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        /* 严格等宽 4px 像素级等距瀑布流画卷 */
+        <div className="flex w-full items-start gap-[4px]">
+          {columns.map((colItems, colIdx) => (
+            <div key={colIdx} className="flex flex-1 flex-col gap-[4px]">
+              {colItems.map((item) => (
+                <PhotoCard key={item.id} item={item} onPreview={onPreview} />
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Afilmory 风格极简底注：后台静默全量汇流，无需任何打断性的“加载中”割裂提示 */}
       <div

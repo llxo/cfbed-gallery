@@ -13,6 +13,22 @@ export interface ImageProgressResult {
 const MAX_CACHE_SIZE = 15;
 const blobUrlCache = new Map<string, string>();
 const loadedUrlSet = new Set<string>();
+const noCorsOrigins = new Set<string>();
+
+function getUrlOrigin(url: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return new URL(url, window.location.href).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function isNoCorsOrigin(url?: string): boolean {
+  if (!url) return false;
+  const origin = getUrlOrigin(url);
+  return Boolean(origin && noCorsOrigins.has(origin));
+}
 
 interface InFlightEntry {
   promise: Promise<ImageProgressResult>;
@@ -182,6 +198,10 @@ function getOrCreateInFlightRequest(url: string): InFlightEntry {
       }
       inFlightRequests.delete(url);
       if (aborted) return;
+      const origin = getUrlOrigin(url);
+      if (origin) {
+        noCorsOrigins.add(origin);
+      }
       // 可能是外部图床未开放 CORS，通知调用方降级为普通 <img> 直连
       notifyAll({ isVisible: false });
       resolve({ fallbackToDirect: true });
@@ -244,8 +264,14 @@ export function prefetchImageBlob(url?: string): () => void {
   }
 
   return () => {
-    if (entry.activeViewers === 0) {
-      entry.abortXhr();
+    if (entry.activeViewers === 0 && !entry.graceTimer) {
+      // 保留 50ms 缓冲，避免 React StrictMode 双挂载或同图快速重连时误杀正在进行的 XHR 造成重复下载
+      entry.graceTimer = setTimeout(() => {
+        entry.graceTimer = null;
+        if (entry.activeViewers === 0) {
+          entry.abortXhr();
+        }
+      }, 50);
     }
   };
 }
@@ -299,8 +325,14 @@ export class LightboxImageLoader {
     entry.activeViewers = Math.max(0, entry.activeViewers - 1);
     this.currentEntry = null;
 
-    if (entry.activeViewers === 0) {
-      entry.abortXhr();
+    if (entry.activeViewers === 0 && !entry.graceTimer) {
+      // 保留 50ms 缓冲，避免 React StrictMode 双挂载或同图快速重连时误杀正在进行的 XHR 造成重复下载
+      entry.graceTimer = setTimeout(() => {
+        entry.graceTimer = null;
+        if (entry.activeViewers === 0) {
+          entry.abortXhr();
+        }
+      }, 50);
     }
   }
 }

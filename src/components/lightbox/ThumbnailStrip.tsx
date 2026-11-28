@@ -8,6 +8,9 @@ interface ThumbnailStripProps {
   items: ImageItem[];
   currentIndex: number;
   onSelectIndex: (index: number) => void;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   accentRgb?: string;
   accentHex?: string;
 }
@@ -16,6 +19,9 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
   items,
   currentIndex,
   onSelectIndex,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   accentRgb = '120, 120, 128',
   accentHex = '#787880',
 }) => {
@@ -96,7 +102,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
     return visible;
   }, [items, offsets, widths, scrollLeft, containerWidth]);
 
-  // 3. 监听滚动位置，使用 requestAnimationFrame 节流
+  // 3. 监听滚动位置，使用 requestAnimationFrame 节流；临近底栏右端时自动续加载下一批
   const rAFRef = useRef<number | null>(null);
   const handleScroll = useCallback(() => {
     if (rAFRef.current) return;
@@ -107,6 +113,17 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
       rAFRef.current = null;
     });
   }, []);
+
+  useEffect(() => {
+    if (
+      hasMore &&
+      !loadingMore &&
+      totalWidth > 0 &&
+      scrollLeft + containerWidth >= totalWidth - 600
+    ) {
+      onLoadMore?.();
+    }
+  }, [hasMore, loadingMore, scrollLeft, containerWidth, totalWidth, onLoadMore]);
 
   // 4. 当前选中照片变动时，用 rAF 合并滚动，跨屏距离大时直接跳转避免多轮 smooth 争抢
   const centerRafRef = useRef<number | null>(null);

@@ -11,6 +11,7 @@ import {
   getCachedBlobUrl,
   hasInFlightOrCachedImage,
   isImageUrlLoaded,
+  isNoCorsOrigin,
   LightboxImageLoader,
   markImageUrlLoaded,
 } from '@/lib/imageLoader';
@@ -139,7 +140,6 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
     const [resolvedHighResSrc, setResolvedHighResSrc] = useState<string | null>(resolveInitialHighRes);
     const [highResLoaded, setHighResLoaded] = useState<boolean>(() => Boolean(resolveInitialHighRes()));
     const [highResError, setHighResError] = useState(false);
-    const [useDirectNoCors, setUseDirectNoCors] = useState(false);
 
     const recordedPreviewRef = useRef<string | null>(null);
     const highResImgRef = useRef<HTMLImageElement | null>(null);
@@ -154,7 +154,6 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
       setPreviewFailed(false);
       recordedPreviewRef.current = null;
       setHighResError(false);
-      setUseDirectNoCors(false);
 
       const immediate = resolveInitialHighRes();
       setResolvedHighResSrc(immediate);
@@ -165,20 +164,28 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
     useEffect(() => {
       if (!isCurrent) return;
 
+      setHighResError(false);
+
       const cachedBlob = getCachedBlobUrl(item.url);
       if (cachedBlob) {
         setResolvedHighResSrc(cachedBlob);
         setHighResLoaded(true);
-        setUseDirectNoCors(false);
         loadingIndicatorRef.current?.resetLoadingState();
+        if (!getCachedBackdrop(item.url)) {
+          onHighResReady?.(item.id, item.url, cachedBlob);
+        }
         return;
       }
 
-      if (!hasThumbnail && isImageUrlLoaded(item.url)) {
+      const alreadyLoadedDirect = !hasThumbnail && isImageUrlLoaded(item.url);
+      if (alreadyLoadedDirect) {
         setResolvedHighResSrc(item.url);
-        setUseDirectNoCors(true);
+        setHighResLoaded(true);
         loadingIndicatorRef.current?.resetLoadingState();
-        return;
+        // 若已有流光缓存或该源不支持 CORS，直接结束；否则在后台静默拉取 blob 仅用于提取流光背景与主色
+        if (getCachedBackdrop(item.url) || isNoCorsOrigin(item.url)) {
+          return;
+        }
       }
 
       let cancelled = false;
@@ -190,31 +197,40 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
         loader = new LightboxImageLoader();
         loader
           .load(item.url, {
-            onStateUpdate: (state) => {
-              if (!cancelled) {
-                loadingIndicatorRef.current?.updateLoadingState(state);
-              }
-            },
+            onStateUpdate: alreadyLoadedDirect
+              ? undefined
+              : (state) => {
+                  if (!cancelled) {
+                    loadingIndicatorRef.current?.updateLoadingState(state);
+                  }
+                },
           })
           .then((res) => {
             if (cancelled) return;
             if (res.blobSrc) {
-              setUseDirectNoCors(false);
-              setResolvedHighResSrc(res.blobSrc);
-            } else if (res.fallbackToDirect) {
-              setUseDirectNoCors(true);
+              setHighResError(false);
+              if (alreadyLoadedDirect) {
+                // 大图已显示时不替换 <img> src 避免重解码闪烁，直接用 blobSrc 提取流光
+                onHighResReady?.(item.id, item.url, res.blobSrc);
+              } else {
+                setResolvedHighResSrc(res.blobSrc);
+              }
+            } else if (res.fallbackToDirect && !alreadyLoadedDirect) {
+              setHighResError(false);
               setResolvedHighResSrc(item.url);
             }
           })
           .catch(() => {
-            if (!cancelled) {
-              setHighResError(true);
+            if (!cancelled && !alreadyLoadedDirect) {
+              // XHR 加载异常时降级直连原图，避免灯箱黑屏
+              setHighResError(false);
+              setResolvedHighResSrc(item.url);
             }
           });
       };
 
       // 开启缩略图时已有清晰底图：若由外部卡片/底栏按下已提前预拉取，则直接衔接；仅快速按键连切时防抖 150ms 避免中间张无效下载
-      if (hasThumbnail && !hasInFlightOrCachedImage(item.url)) {
+      if ((hasThumbnail || alreadyLoadedDirect) && !hasInFlightOrCachedImage(item.url)) {
         settleTimer = setTimeout(startLoad, 150);
       } else {
         startLoad();
@@ -226,7 +242,7 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
         loader?.abort();
         loadingIndicatorRef.current?.resetLoadingState();
       };
-    }, [isCurrent, item.url, hasThumbnail, loadingIndicatorRef]);
+    }, [isCurrent, item.id, item.url, hasThumbnail, loadingIndicatorRef, onHighResReady]);
 
     const immediateUrl =
       getCachedBlobUrl(item.url) || (!hasThumbnail && isImageUrlLoaded(item.url) ? item.url : null);
@@ -274,25 +290,29 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
               if (el && el.complete && el.naturalWidth > 0 && !highResLoaded) {
                 markImageUrlLoaded(item.url);
                 setHighResLoaded(true);
-                if (isCurrent && !useDirectNoCors) {
+                if (isCurrent && highResSrc.startsWith('blob:')) {
                   onHighResReady?.(item.id, item.url, highResSrc);
                 }
               }
             }}
             src={highResSrc}
             alt={item.fileName}
-            crossOrigin={
-              highResSrc.startsWith('blob:') || useDirectNoCors ? undefined : 'anonymous'
-            }
             draggable={false}
             onLoad={() => {
               markImageUrlLoaded(item.url);
               setHighResLoaded(true);
-              if (isCurrent && !useDirectNoCors) {
+              if (isCurrent && highResSrc.startsWith('blob:')) {
                 onHighResReady?.(item.id, item.url, highResSrc);
               }
             }}
-            onError={() => setHighResError(true)}
+            onError={() => {
+              // 若缓存的 blob URL 已失效，自动降级为原图直连，避免灯箱黑屏
+              if (highResSrc.startsWith('blob:') && item.url) {
+                setResolvedHighResSrc(item.url);
+                return;
+              }
+              setHighResError(true);
+            }}
             className={`${
               hasThumbnail
                 ? `absolute inset-0 transition-opacity duration-200 ${highResLoaded ? 'opacity-100' : 'opacity-0'}`
@@ -311,6 +331,9 @@ interface LightboxModalProps {
   items: ImageItem[];
   currentIndex: number;
   isOpen: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   originRect?: DOMRect | null;
   originMetrics?: { naturalWidth: number; naturalHeight: number } | null;
   initialBackdrop?: BackdropResult | null;
@@ -331,6 +354,9 @@ export const LightboxModal: React.FC<LightboxModalProps> = (props) => {
 const LightboxModalContent: React.FC<LightboxModalProps> = ({
   items,
   currentIndex,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   originRect,
   originMetrics,
   initialBackdrop,
@@ -612,6 +638,13 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
       onIndexChange(currentIndex + 1);
     }
   }, [currentIndex, items.length, onIndexChange]);
+
+  // 灯箱翻页临近末尾时自动续加载下一批，避免在灯箱内卡死在当前批次末尾
+  useEffect(() => {
+    if (hasMore && !loadingMore && items.length > 0 && currentIndex >= items.length - 15) {
+      onLoadMore?.();
+    }
+  }, [currentIndex, items.length, hasMore, loadingMore, onLoadMore]);
 
   const handleRequestCloseRef = useRef(handleRequestClose);
   handleRequestCloseRef.current = handleRequestClose;
@@ -1086,6 +1119,9 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
             items={items}
             currentIndex={currentIndex}
             onSelectIndex={onIndexChange}
+            hasMore={hasMore}
+            loadingMore={loadingMore}
+            onLoadMore={onLoadMore}
             accentRgb={accentRgb}
             accentHex={accentHex}
           />
