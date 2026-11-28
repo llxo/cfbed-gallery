@@ -202,7 +202,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
               <p className="mt-1.5 text-xs leading-[18px] text-zinc-400">
-                瀑布流与胶片条加载缩略图，灯箱先显缩略图再加载原图。
+                瀑布流与胶片条加载缩略图（≤0.8MB 或不大于目标宽度时直出原图），灯箱先显缩略图再加载原图。
               </p>
             </div>
 

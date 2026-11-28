@@ -132,9 +132,14 @@ export class ApiClient {
     }
 
     const fileType = meta.FileType || (raw as any).fileType || 'image/jpeg';
+    const sizeMB = parseFloat(meta.FileSize || (raw as any).fileSize || '0');
     const thumbSettings = getThumbnailSettings();
     const thumbnailUrl = thumbSettings.enabled
-      ? buildThumbnailUrl(baseUrl, id, thumbSettings.width, fileType)
+      ? buildThumbnailUrl(baseUrl, id, thumbSettings.width, {
+          fileType,
+          sizeMB,
+          sourceWidth: parsedW,
+        })
       : undefined;
 
     return {
@@ -143,7 +148,7 @@ export class ApiClient {
       thumbnailUrl,
       fileName: meta.FileName || (raw as any).fileName || id,
       fileType,
-      sizeMB: parseFloat(meta.FileSize || (raw as any).fileSize || '0'),
+      sizeMB,
       timestamp: Number(meta.TimeStamp || (raw as any).timeStamp || 0),
       tags: Array.isArray(meta.Tags) ? meta.Tags : [],
       directory: meta.Directory || (raw as any).directory || '',
@@ -163,7 +168,11 @@ export class ApiClient {
     return items.map((item) => ({
       ...item,
       thumbnailUrl: thumbSettings.enabled
-        ? buildThumbnailUrl(baseUrl, item.id, thumbSettings.width, item.fileType)
+        ? buildThumbnailUrl(baseUrl, item.id, thumbSettings.width, {
+            fileType: item.fileType,
+            sizeMB: item.sizeMB,
+            sourceWidth: item.width,
+          })
         : undefined,
     }));
   }

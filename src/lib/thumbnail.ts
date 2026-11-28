@@ -23,6 +23,7 @@ interface StoredUsageData {
 export const THUMBNAIL_WIDTH_OPTIONS: ThumbnailWidth[] = [400, 600, 800];
 export const DEFAULT_THUMBNAIL_WIDTH: ThumbnailWidth = 600;
 export const CLOUDFLARE_FREE_MONTHLY_LIMIT = 5000;
+export const MIN_THUMBNAIL_SIZE_MB = 0.8;
 
 const STORAGE_KEY_SETTINGS = 'cfbed_thumbnail_settings_v1';
 const STORAGE_KEY_USAGE = 'cfbed_thumbnail_usage_v1';
@@ -92,20 +93,50 @@ export function subscribeThumbnailSettings(
   };
 }
 
+export interface BuildThumbnailOptions {
+  fileType?: string;
+  sizeMB?: number;
+  sourceWidth?: number;
+}
+
 /**
  * 构建 CloudFlare-ImgBed 缩略图 URL
- * 矢量 SVG 无需缩放，其余图片统一拼接 ?width=...&fallback=original
+ * 小体积（<= 0.8MB）、原图宽度已不超过目标宽度、以及 SVG/GIF/ICO 直接返回 undefined 走原图，节省转换额度
  */
 export function buildThumbnailUrl(
   baseUrl: string,
   id: string,
   width: ThumbnailWidth,
-  fileType?: string
+  options?: string | BuildThumbnailOptions
 ): string | undefined {
   if (!id) return undefined;
-  const lowerType = (fileType || '').toLowerCase();
+
+  const opts: BuildThumbnailOptions =
+    typeof options === 'string' ? { fileType: options } : options || {};
+  const targetWidth = normalizeWidth(width);
+  const lowerType = (opts.fileType || '').toLowerCase();
   const lowerId = id.toLowerCase();
-  if (lowerType.includes('svg') || lowerId.endsWith('.svg')) {
+
+  if (
+    lowerType.includes('svg') ||
+    lowerType.includes('gif') ||
+    lowerType.includes('icon') ||
+    lowerId.endsWith('.svg') ||
+    lowerId.endsWith('.gif') ||
+    lowerId.endsWith('.ico')
+  ) {
+    return undefined;
+  }
+
+  if (typeof opts.sizeMB === 'number' && opts.sizeMB > 0 && opts.sizeMB <= MIN_THUMBNAIL_SIZE_MB) {
+    return undefined;
+  }
+
+  if (
+    typeof opts.sourceWidth === 'number' &&
+    opts.sourceWidth > 0 &&
+    opts.sourceWidth <= targetWidth
+  ) {
     return undefined;
   }
 
@@ -115,7 +146,7 @@ export function buildThumbnailUrl(
 
   const normalizedBase = baseUrl ? baseUrl.replace(/\/+$/, '') : '';
   const path = normalizedBase ? `${normalizedBase}/file/${safeId}` : `/file/${safeId}`;
-  return `${path}?width=${normalizeWidth(width)}&fallback=original`;
+  return `${path}?width=${targetWidth}&fallback=original`;
 }
 
 // 内存态用量缓存，避免高频滚动时反复解析 JSON
