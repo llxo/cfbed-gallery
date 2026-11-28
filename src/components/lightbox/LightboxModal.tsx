@@ -2,8 +2,10 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { ImageItem } from '@/types';
 import { extractImageBackdrop, extractBackdropFromImageElement, BackdropResult } from '@/lib/color';
 import { getKnownAspectRatio } from '@/lib/dimension';
+import { LightboxImageLoader } from '@/lib/imageLoader';
 import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 import { DetailDrawer } from './DetailDrawer';
+import { LoadingIndicator, LoadingIndicatorRef } from './LoadingIndicator';
 import { ThumbnailStrip } from './ThumbnailStrip';
 import {
   X,
@@ -19,6 +21,7 @@ import {
 interface LightboxSlideImageProps {
   item: ImageItem;
   isCurrent: boolean;
+  loadingIndicatorRef: React.RefObject<LoadingIndicatorRef | null>;
   frameRef?: React.Ref<HTMLDivElement>;
   style?: React.CSSProperties;
   onDoubleClick?: React.MouseEventHandler<HTMLDivElement>;
@@ -28,6 +31,7 @@ interface LightboxSlideImageProps {
 const LightboxSlideImage: React.FC<LightboxSlideImageProps> = ({
   item,
   isCurrent,
+  loadingIndicatorRef,
   frameRef,
   style,
   onDoubleClick,
@@ -36,7 +40,8 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = ({
   const [previewFailed, setPreviewFailed] = useState(false);
   const [highResLoaded, setHighResLoaded] = useState(false);
   const [highResError, setHighResError] = useState(false);
-  const [showHint, setShowHint] = useState(false);
+  const [resolvedHighResSrc, setResolvedHighResSrc] = useState<string | null>(null);
+  const [useDirectNoCors, setUseDirectNoCors] = useState(false);
   const recordedPreviewRef = useRef<string | null>(null);
   const highResImgRef = useRef<HTMLImageElement | null>(null);
 
@@ -50,22 +55,53 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = ({
   useEffect(() => {
     setHighResLoaded(false);
     setHighResError(false);
-    setShowHint(false);
+    setResolvedHighResSrc(null);
+    setUseDirectNoCors(false);
   }, [item.id, item.url]);
 
+  // 当前张使用带进度的 XHR 加载器拉取原图（切图自动取消，秒命中 LRU 缓存）
   useEffect(() => {
-    if (!hasThumbnail || !isCurrent || highResLoaded || highResError) {
-      setShowHint(false);
-      return;
-    }
-    const el = highResImgRef.current;
-    if (el && el.complete && el.naturalWidth > 0) {
-      setHighResLoaded(true);
-      return;
-    }
-    const timer = setTimeout(() => setShowHint(true), 250);
-    return () => clearTimeout(timer);
-  }, [hasThumbnail, isCurrent, highResLoaded, highResError]);
+    if (!isCurrent) return;
+
+    let cancelled = false;
+    const loader = new LightboxImageLoader();
+
+    loader
+      .load(item.url, {
+        onStateUpdate: (state) => {
+          if (!cancelled) {
+            loadingIndicatorRef.current?.updateLoadingState(state);
+          }
+        },
+      })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.blobSrc) {
+          setUseDirectNoCors(false);
+          setResolvedHighResSrc(res.blobSrc);
+        } else if (res.fallbackToDirect) {
+          setUseDirectNoCors(true);
+          setResolvedHighResSrc(item.url);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHighResError(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      loader.abort();
+      loadingIndicatorRef.current?.resetLoadingState();
+    };
+  }, [isCurrent, item.url, loadingIndicatorRef]);
+
+  const highResSrc = isCurrent
+    ? resolvedHighResSrc
+    : !hasThumbnail
+    ? item.url
+    : null;
 
   return (
     <div
@@ -95,8 +131,8 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = ({
         />
       )}
 
-      {/* 原图高清层：开启缩略图时仅当前张加载原图，未开启时沿用近邻预加载 */}
-      {(!hasThumbnail || isCurrent) && !highResError && (
+      {/* 原图高清层：开启缩略图时仅当前张通过流式进度器拉取，未开启时保留近邻预加载 */}
+      {highResSrc && !highResError && (
         <img
           ref={(el) => {
             highResImgRef.current = el;
@@ -104,9 +140,11 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = ({
               setHighResLoaded(true);
             }
           }}
-          src={item.url}
+          src={highResSrc}
           alt={item.fileName}
-          crossOrigin="anonymous"
+          crossOrigin={
+            highResSrc.startsWith('blob:') || useDirectNoCors ? undefined : 'anonymous'
+          }
           draggable={false}
           onLoad={() => setHighResLoaded(true)}
           onError={() => setHighResError(true)}
@@ -116,14 +154,6 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = ({
               : ''
           } h-full w-full object-contain select-none block pointer-events-none`}
         />
-      )}
-
-      {/* 极简原图加载提示（仅原图下载超过 250ms 时显现） */}
-      {hasThumbnail && isCurrent && !highResLoaded && !highResError && showHint && (
-        <div className="pointer-events-none absolute bottom-4 left-4 z-20 flex items-center gap-1.5 rounded-full border border-white/10 bg-black/45 px-2.5 py-1 text-[10px] text-white/70 backdrop-blur-md">
-          <span className="size-2 rounded-full border border-white/30 border-t-white/90 animate-spin" />
-          <span>加载原图中</span>
-        </div>
       )}
     </div>
   );
@@ -179,6 +209,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLDivElement>(null);
+  const loadingIndicatorRef = useRef<LoadingIndicatorRef>(null);
 
   const currentItem = items[currentIndex] as ImageItem | undefined;
   const isFirstRender = useRef(true);
@@ -886,6 +917,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
                     <LightboxSlideImage
                       item={item}
                       isCurrent={isCurrent}
+                      loadingIndicatorRef={loadingIndicatorRef}
                       frameRef={isCurrent ? imageRef : undefined}
                       onDoubleClick={isCurrent ? handleDoubleClick : undefined}
                       onClick={(e) => {
@@ -941,6 +973,9 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
               <ChevronRight className="size-5 sm:size-6" strokeWidth={1.5} />
             </button>
           )}
+
+          {/* Afilmory 风格右下角流式加载进度指示器 */}
+          <LoadingIndicator ref={loadingIndicatorRef} />
 
           {/* 底部悬浮快捷复位徽标（仅在放大后浮现） */}
           {scale > 1 && (
