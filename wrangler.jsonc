@@ -1,0 +1,11 @@
+{
+  "name": "cfbed-gallery",
+  "compatibility_date": "2025-02-01",
+  "main": "worker/index.ts",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  }
+}

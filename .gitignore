@@ -32,3 +32,6 @@ dist-ssr
 # agents
 AGENTS.md
 .agents/
+
+# Cloudflare Wrangler
+.wrangler/
