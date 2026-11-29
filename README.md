@@ -47,22 +47,29 @@
 
 ---
 
-### 方式二：Cloudflare Pages 部署（推荐生态）
+### 方式二：Cloudflare Workers / Pages 部署（推荐生态）
 
-若图床本身托管在 Cloudflare，优先推荐部署至 Cloudflare Pages，享受同生态低延迟：
+若图床本身托管在 Cloudflare，优先推荐部署至 Cloudflare，享受同生态低延迟：
 
-1. 打开 [Cloudflare Dashboard](https://dash.cloudflare.com/)，进入 **Workers 和 Pages** -> **创建应用程序** -> **Pages** -> **连接到 Git**；
-2. 选择本仓库 `llxo/cfbed-gallery`；
-3. 构建配置：
-   - **框架预设 (Framework preset)**: `Vite`
-   - **构建命令 (Build command)**: `pnpm build`
-   - **构建输出目录 (Build output directory)**: `dist`
-4. 展开 **环境变量 (Environment variables)**，添加私有变量（详见下方变量表）：
+#### A. Cloudflare Workers 部署（控制台默认流程）
+
+项目已内置 `wrangler.jsonc`（启用 Static Assets 与 `keep_vars: true`）及 `worker/index.ts` 入口，支持开箱即用：
+
+1. 打开 [Cloudflare Dashboard](https://dash.cloudflare.com/)，进入 **Workers 和 Pages** -> **创建应用程序** -> **从 Git 仓库导入**，选择本仓库 `llxo/cfbed-gallery`；
+2. 构建配置全部保持默认即可：
+   - **构建命令**: `pnpm run build`
+   - **部署命令**: `npx wrangler deploy`
+3. 点击 **部署**；
+4. 部署完成后，进入该 Worker 的 **设置** -> **运行时变量和机密**，点击 **+ 添加变量**，建议类型全部选择 **密钥（Secret）**（可避免控制台提示同步 `wrangler.jsonc`）：
    - `API_BASE`
    - `API_TOKEN`
    - `ADMIN_PASSWORD`
    - （可选）`SESSION_SECRET`
-5. 点击 **保存并部署**。内置的 `functions/` 目录会自动编译为 Cloudflare Pages Functions 边缘服务。
+5. 在 **域** 中开启 `workers.dev` 域名或绑定已在 Cloudflare 正常解析的自定义域名即可访问。
+
+#### B. Cloudflare Pages 部署（备选）
+
+若选择创建 **Pages** 项目：构建命令填 `pnpm run build`，构建输出目录填 `dist`，在环境变量中配置上述变量即可，内置的 `functions/` 目录会自动编译为 Pages Functions。
 
 ---
 
