@@ -2,6 +2,7 @@
   "name": "cfbed-gallery",
   "compatibility_date": "2025-02-01",
   "main": "worker/index.ts",
+  "keep_vars": true,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
