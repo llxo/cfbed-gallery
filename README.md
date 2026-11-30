@@ -25,11 +25,11 @@
 
 | 瀑布流画卷 (Masonry Grid) | 全屏流光灯箱 (Lightbox) |
 | :---: | :---: |
-| ![瀑布流全景](docs/images/preview-masonry.png) | ![大图流光灯箱](docs/images/preview-lightbox.png) |
+| ![瀑布流全景](docs/images/preview-masonry.webp) | ![大图流光灯箱](docs/images/preview-lightbox.webp) |
 
 | 元数据抽屉 (Detail Drawer) | 访问锁屏门禁 (Lock Screen) |
 | :---: | :---: |
-| ![元数据抽屉](docs/images/preview-drawer.png) | ![锁屏界面](docs/images/preview-lockscreen.png) |
+| ![元数据抽屉](docs/images/preview-drawer.webp) | ![锁屏界面](docs/images/preview-lockscreen.webp) |
 
 ---
 
