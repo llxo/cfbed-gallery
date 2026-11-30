@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient } from '@/api/client';
 import { getServerStatus } from '@/lib/storage';
-import { subscribeThumbnailSettings } from '@/lib/thumbnail';
+import { ensureThumbnailAutoDetected, subscribeThumbnailSettings } from '@/lib/thumbnail';
 import { DirectoryNode, GalleryMode, ImageItem, NO_FOLDER_DIR } from '@/types';
 import { Header } from '@/components/layout/Header';
 import { MasonryGrid } from '@/components/gallery/MasonryGrid';
@@ -234,6 +234,13 @@ export default function App() {
         }
 
         if (isInitial) {
+          const upstreamBase = apiClient.getUpstreamBaseUrl();
+          const probeCandidates = fetchedItems.length > 0 ? fetchedItems : res.items;
+          if (upstreamBase && probeCandidates.length > 0) {
+            await ensureThumbnailAutoDetected(upstreamBase, probeCandidates);
+            if (currentSignal?.aborted) return;
+            fetchedItems = apiClient.applyThumbnailSettings(fetchedItems);
+          }
           setItems(fetchedItems);
         } else {
           setItems((prev) => {

@@ -48,6 +48,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const next = saveThumbnailSettings({
       ...thumbSettings,
       enabled: !thumbSettings.enabled,
+      manual: true,
     });
     setThumbSettings(next);
   };

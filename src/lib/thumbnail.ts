@@ -1,8 +1,12 @@
+import type { ImageItem } from '@/types';
+
 export type ThumbnailWidth = 400 | 600 | 800;
 
 export interface ThumbnailSettings {
   enabled: boolean;
   width: ThumbnailWidth;
+  manual?: boolean;
+  probedBase?: string;
 }
 
 export interface ThumbnailUsageStats {
@@ -29,6 +33,8 @@ const STORAGE_KEY_SETTINGS = 'cfbed_thumbnail_settings_v1';
 const STORAGE_KEY_USAGE = 'cfbed_thumbnail_usage_v1';
 const SETTINGS_EVENT = 'cfbed:thumbnail-settings';
 const USAGE_EVENT = 'cfbed:thumbnail-usage';
+const PROBE_TIMEOUT_MS = 2000;
+const PROBE_WIDTH_TOLERANCE_PX = 8;
 
 function getCurrentMonthKey(): string {
   const now = new Date();
@@ -45,22 +51,46 @@ function normalizeWidth(value: unknown): ThumbnailWidth {
   return DEFAULT_THUMBNAIL_WIDTH;
 }
 
+function isStaticRasterImage(id: string, fileType?: string): boolean {
+  if (!id) return false;
+  const lowerType = (fileType || '').toLowerCase();
+  const lowerId = id.toLowerCase();
+  return !(
+    lowerType.includes('svg') ||
+    lowerType.includes('gif') ||
+    lowerType.includes('icon') ||
+    lowerId.endsWith('.svg') ||
+    lowerId.endsWith('.gif') ||
+    lowerId.endsWith('.ico')
+  );
+}
+
+function buildFileBasePath(baseUrl: string, id: string): string {
+  const safeId = id.includes('/')
+    ? id.split('/').map(encodeURIComponent).join('/')
+    : encodeURIComponent(id);
+  const normalizedBase = baseUrl ? baseUrl.replace(/\/+$/, '') : '';
+  return normalizedBase ? `${normalizedBase}/file/${safeId}` : `/file/${safeId}`;
+}
+
 export function getThumbnailSettings(): ThumbnailSettings {
   if (typeof window === 'undefined') {
-    return { enabled: false, width: DEFAULT_THUMBNAIL_WIDTH };
+    return { enabled: false, width: DEFAULT_THUMBNAIL_WIDTH, manual: false, probedBase: '' };
   }
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
     if (!raw) {
-      return { enabled: false, width: DEFAULT_THUMBNAIL_WIDTH };
+      return { enabled: false, width: DEFAULT_THUMBNAIL_WIDTH, manual: false, probedBase: '' };
     }
     const parsed = JSON.parse(raw);
     return {
       enabled: parsed?.enabled === true,
       width: normalizeWidth(parsed?.width),
+      manual: parsed?.manual === true,
+      probedBase: typeof parsed?.probedBase === 'string' ? parsed.probedBase : '',
     };
   } catch {
-    return { enabled: false, width: DEFAULT_THUMBNAIL_WIDTH };
+    return { enabled: false, width: DEFAULT_THUMBNAIL_WIDTH, manual: false, probedBase: '' };
   }
 }
 
@@ -68,6 +98,8 @@ export function saveThumbnailSettings(next: ThumbnailSettings): ThumbnailSetting
   const normalized: ThumbnailSettings = {
     enabled: next.enabled === true,
     width: normalizeWidth(next.width),
+    manual: next.manual === true,
+    probedBase: typeof next.probedBase === 'string' ? next.probedBase : '',
   };
   if (typeof window !== 'undefined') {
     try {
@@ -114,17 +146,8 @@ export function buildThumbnailUrl(
   const opts: BuildThumbnailOptions =
     typeof options === 'string' ? { fileType: options } : options || {};
   const targetWidth = normalizeWidth(width);
-  const lowerType = (opts.fileType || '').toLowerCase();
-  const lowerId = id.toLowerCase();
 
-  if (
-    lowerType.includes('svg') ||
-    lowerType.includes('gif') ||
-    lowerType.includes('icon') ||
-    lowerId.endsWith('.svg') ||
-    lowerId.endsWith('.gif') ||
-    lowerId.endsWith('.ico')
-  ) {
+  if (!isStaticRasterImage(id, opts.fileType)) {
     return undefined;
   }
 
@@ -140,13 +163,138 @@ export function buildThumbnailUrl(
     return undefined;
   }
 
-  const safeId = id.includes('/')
-    ? id.split('/').map(encodeURIComponent).join('/')
-    : encodeURIComponent(id);
-
-  const normalizedBase = baseUrl ? baseUrl.replace(/\/+$/, '') : '';
-  const path = normalizedBase ? `${normalizedBase}/file/${safeId}` : `/file/${safeId}`;
+  const path = buildFileBasePath(baseUrl, id);
   return `${path}?width=${targetWidth}&fallback=original`;
+}
+
+const inFlightProbeMap = new Map<string, Promise<void>>();
+const sessionTimeoutBases = new Set<string>();
+
+function selectProbeCandidate(
+  items: ImageItem[],
+  baseUrl: string,
+  targetWidth: ThumbnailWidth
+): ImageItem | undefined {
+  const candidates = items.filter((item) => isStaticRasterImage(item.id, item.fileType));
+  if (candidates.length === 0) return undefined;
+
+  const isNativeUrl = (item: ImageItem) => item.url.startsWith(`${baseUrl}/file/`);
+
+  return (
+    candidates.find((i) => isNativeUrl(i) && typeof i.width === 'number' && i.width > targetWidth) ||
+    candidates.find((i) => isNativeUrl(i) && i.sizeMB > MIN_THUMBNAIL_SIZE_MB) ||
+    candidates.find((i) => isNativeUrl(i)) ||
+    candidates[0]
+  );
+}
+
+function probeImageResize(
+  url: string,
+  targetWidth: ThumbnailWidth,
+  originalWidth?: number
+): Promise<'supported' | 'unsupported' | 'timeout'> {
+  return new Promise((resolve) => {
+    if (typeof Image === 'undefined') {
+      resolve('timeout');
+      return;
+    }
+
+    const img = new Image();
+    let settled = false;
+
+    const cleanup = () => {
+      img.onload = null;
+      img.onerror = null;
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      img.src = '';
+      resolve('timeout');
+    }, PROBE_TIMEOUT_MS);
+
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+
+      const w = img.naturalWidth;
+      if (w <= 0 || img.naturalHeight <= 0) {
+        resolve('unsupported');
+        return;
+      }
+
+      const resized =
+        originalWidth && originalWidth > targetWidth
+          ? w < originalWidth && w <= targetWidth + PROBE_WIDTH_TOLERANCE_PX
+          : w <= targetWidth + PROBE_WIDTH_TOLERANCE_PX;
+
+      resolve(resized ? 'supported' : 'unsupported');
+    };
+
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve('unsupported');
+    };
+
+    img.decoding = 'async';
+    img.src = url;
+  });
+}
+
+/**
+ * 首次为当前上游域名探测图像转换是否可用（结果持久化到 localStorage，同域名后续访问 0ms 跳过）
+ */
+export async function ensureThumbnailAutoDetected(
+  baseUrl: string,
+  items: ImageItem[]
+): Promise<void> {
+  const normalizedBase = baseUrl.trim().replace(/\/+$/, '');
+  if (typeof window === 'undefined' || !normalizedBase) return;
+
+  const current = getThumbnailSettings();
+  if (current.manual || current.probedBase === normalizedBase || sessionTimeoutBases.has(normalizedBase)) {
+    return;
+  }
+
+  const existing = inFlightProbeMap.get(normalizedBase);
+  if (existing) {
+    return existing;
+  }
+
+  const targetWidth = normalizeWidth(current.width);
+  const candidate = selectProbeCandidate(items, normalizedBase, targetWidth);
+  if (!candidate) return;
+
+  const probeUrl = `${buildFileBasePath(normalizedBase, candidate.id)}?width=${targetWidth}`;
+  const promise = probeImageResize(probeUrl, targetWidth, candidate.width)
+    .then((result) => {
+      if (result === 'timeout') {
+        sessionTimeoutBases.add(normalizedBase);
+        return;
+      }
+      const latest = getThumbnailSettings();
+      if (!latest.manual) {
+        saveThumbnailSettings({
+          enabled: result === 'supported',
+          width: latest.width,
+          manual: false,
+          probedBase: normalizedBase,
+        });
+      }
+    })
+    .finally(() => {
+      inFlightProbeMap.delete(normalizedBase);
+    });
+
+  inFlightProbeMap.set(normalizedBase, promise);
+  return promise;
 }
 
 // 内存态用量缓存，避免高频滚动时反复解析 JSON
