@@ -1,4 +1,5 @@
 import React, { memo, useRef, useEffect, useState, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { ImageItem } from '@/types';
 import { extractBackdropFromImageElement } from '@/lib/color';
 import { prefetchImageBlob } from '@/lib/imageLoader';
@@ -213,43 +214,47 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
         }}
       />
 
-      {/* 桌面端悬停高清预览小窗（对齐 Afilmory GalleryThumbnail HoverCard） */}
-      {!isMobile && hoverPreview && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed z-50 overflow-hidden bg-[#18181b]"
-          style={{
-            left: `${hoverPreview.left}px`,
-            bottom: `${hoverPreview.bottomY}px`,
-            width: `${previewWidth}px`,
-            boxShadow: `0 -6px 28px rgba(${accentRgb}, 0.28), 0 8px 24px rgba(0, 0, 0, 0.45)`,
-          }}
-        >
+      {/* 桌面端悬停高清预览小窗（Portal 到 body 顶层，彻底脱离 transform / backdrop-filter 层叠上下文） */}
+      {!isMobile &&
+        hoverPreview &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="relative w-full overflow-hidden"
+            aria-hidden="true"
+            className="pointer-events-none fixed z-[60] overflow-hidden bg-[#18181b]"
             style={{
-              aspectRatio: String(Math.max(0.65, Math.min(2.1, hoverPreview.aspectRatio))),
-              maxHeight: '220px',
+              left: `${hoverPreview.left}px`,
+              bottom: `${hoverPreview.bottomY}px`,
+              width: `${previewWidth}px`,
+              boxShadow: `0 -6px 28px rgba(${accentRgb}, 0.28), 0 8px 24px rgba(0, 0, 0, 0.45)`,
             }}
           >
-            <img
-              src={hoverPreview.src}
-              alt=""
-              className="h-full w-full object-cover"
-            />
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pt-6 pb-2.5">
-              <div className="truncate text-xs font-medium text-white">
-                {hoverPreview.item.fileName}
-              </div>
-              {hoverPreview.item.timestamp ? (
-                <div className="mt-0.5 text-[11px] text-white/75 tabular-nums">
-                  {new Date(hoverPreview.item.timestamp).toLocaleDateString('zh-CN')}
+            <div
+              className="relative w-full overflow-hidden"
+              style={{
+                aspectRatio: String(Math.max(0.65, Math.min(2.1, hoverPreview.aspectRatio))),
+                maxHeight: '220px',
+              }}
+            >
+              <img
+                src={hoverPreview.src}
+                alt=""
+                className="h-full w-full object-cover"
+              />
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pt-6 pb-2.5">
+                <div className="truncate text-xs font-medium text-white">
+                  {hoverPreview.item.fileName}
                 </div>
-              ) : null}
+                {hoverPreview.item.timestamp ? (
+                  <div className="mt-0.5 text-[11px] text-white/75 tabular-nums">
+                    {new Date(hoverPreview.item.timestamp).toLocaleDateString('zh-CN')}
+                  </div>
+                ) : null}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* 高性能虚拟化横向滚动轨道 */}
       <div
@@ -340,8 +345,8 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
                   title={item.fileName}
                   className={`group relative h-full w-full overflow-hidden bg-white/[0.03] transition-all duration-200 ${
                     isActive
-                      ? 'z-10 scale-[1.08] grayscale-0 opacity-100'
-                      : 'grayscale opacity-80 hover:grayscale-0 hover:opacity-100'
+                      ? 'z-10 scale-[1.08] opacity-100'
+                      : 'opacity-80 hover:opacity-100'
                   }`}
                 >
                   <img
