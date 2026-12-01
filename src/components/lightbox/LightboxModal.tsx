@@ -541,10 +541,11 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
     handleResetZoom();
   }, [currentIndex, handleResetZoom]);
 
-  // 双缓冲流光背景更新：优先读内存缓存/缩略图直出，绝不阻塞等待 6MB 原图
-  const backdropBufferPhotoIdRef = useRef<string | null>(
-    initialBackdrop?.backdropUrl ? currentItem.id : null
-  );
+  // 双缓冲流光背景更新：优先读内存缓存/缩略图直出，高清低频流光就绪后允许平滑升级覆盖直出 fallback
+  const backdropBufferStateRef = useRef<{ photoId: string | null; isGenerated: boolean }>({
+    photoId: initialBackdrop?.backdropUrl ? currentItem.id : null,
+    isGenerated: Boolean(initialBackdrop?.backdropUrl?.startsWith('data:')),
+  });
   const finalAccentPhotoIdRef = useRef<string | null>(null);
   const currentPhotoIdRef = useRef<string>(currentItem.id);
   currentPhotoIdRef.current = currentItem.id;
@@ -554,8 +555,10 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
 
   const pushBackdropToBuffer = useCallback((photoId: string, backdropUrl: string) => {
     if (!backdropUrl || currentPhotoIdRef.current !== photoId) return;
-    if (backdropBufferPhotoIdRef.current === photoId) return;
-    backdropBufferPhotoIdRef.current = photoId;
+    const isGenerated = backdropUrl.startsWith('data:');
+    const prev = backdropBufferStateRef.current;
+    if (prev.photoId === photoId && (prev.isGenerated || !isGenerated)) return;
+    backdropBufferStateRef.current = { photoId, isGenerated };
 
     if (isFirstBackdropRef.current) {
       setBufferA(backdropUrl);
@@ -844,14 +847,14 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex h-full w-full overflow-hidden bg-[#0d0d0f] select-none transition-opacity duration-220"
+      className="fixed inset-0 z-50 flex h-full w-full overflow-hidden bg-[#1c1c1e] select-none transition-opacity duration-220"
       style={{
         opacity: transitionPhase === 'closing' ? 0 : 1,
       }}
     >
-      {/* 双缓冲流光背景（GPU 层隔离，避免轨道滑动触发重模糊） */}
+      {/* 双缓冲低频流光背景（对齐 Afilmory Thumbhash 全幅铺底 + 柔和暗角压制） */}
       <div
-        className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none bg-transparent transition-opacity duration-260"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none bg-[#1c1c1e] transition-opacity duration-260"
         style={{
           opacity: transitionPhase === 'closing' ? 0 : 1,
           contain: 'strict',
@@ -865,7 +868,11 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
             <img
               src={bufferA}
               alt=""
-              className="h-full w-full object-cover scale-125 blur-2xl transform-gpu"
+              className={
+                bufferA.startsWith('data:')
+                  ? 'h-full w-full scale-110 blur-xl brightness-[0.86] saturate-[1.08] transform-gpu'
+                  : 'h-full w-full object-cover scale-125 blur-3xl brightness-[0.68] saturate-110 transform-gpu'
+              }
             />
           </div>
         )}
@@ -878,15 +885,29 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
             <img
               src={bufferB}
               alt=""
-              className="h-full w-full object-cover scale-125 blur-2xl transform-gpu"
+              className={
+                bufferB.startsWith('data:')
+                  ? 'h-full w-full scale-110 blur-xl brightness-[0.86] saturate-[1.08] transform-gpu'
+                  : 'h-full w-full object-cover scale-125 blur-3xl brightness-[0.68] saturate-110 transform-gpu'
+              }
             />
           </div>
         )}
+
+        {/* 柔和径向暗角，收敛边缘高光，让中间照片成为视觉唯一光源 */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse at center, rgba(12, 12, 14, 0.08) 0%, rgba(12, 12, 14, 0.34) 100%)',
+          }}
+        />
       </div>
 
       {/* 主展示区与大图舞台 */}
       <div className="relative z-10 flex flex-1 flex-col h-full w-full min-h-0 min-w-0 overflow-hidden transition-[padding] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]">
-        {/* 右上角浮动控制栏 */}
+        {/* 右上角浮动控制栏（对齐 Afilmory 极简 ActionButton 质感） */}
         <div
           className="absolute top-4 right-4 z-40 flex items-center gap-2 pointer-events-auto transition-all duration-200"
           style={{
@@ -894,60 +915,69 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
             transform: transitionPhase === 'open' ? 'translateY(0)' : 'translateY(-10px)',
           }}
         >
-          <div className="flex h-8 items-center px-3 rounded-full bg-black/40 backdrop-blur-md border border-white/10 text-[11px] font-mono text-white/80 shadow-lg">
+          <div className="flex h-8 items-center px-3 rounded-full bg-black/35 backdrop-blur-2xl border border-white/10 text-[11px] font-mono text-white/80 tabular-nums">
             {currentIndex + 1} / {items.length}
           </div>
 
-          <div className="hidden sm:flex items-center rounded-full bg-black/40 backdrop-blur-md border border-white/10 p-0.5 shadow-lg">
+          <div className="hidden sm:flex items-center rounded-full bg-black/35 backdrop-blur-2xl border border-white/10 p-0.5">
             <button
+              type="button"
               onClick={handleZoomOut}
               disabled={scale <= 1}
               title="缩小 (-)"
-              className="flex size-7 items-center justify-center rounded-full text-white/70 transition-all hover:bg-white/10 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
+              className="flex size-7 items-center justify-center rounded-full text-white/75 transition-colors duration-200 hover:bg-white/10 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
             >
               <ZoomOut className="size-3.5" strokeWidth={1.5} />
             </button>
             <button
+              type="button"
               onClick={handleResetZoom}
               title="重置缩放 (0)"
-              className="px-1 text-[11px] font-mono text-white/80 hover:text-white transition-colors"
+              className="px-1.5 text-[11px] font-mono text-white/80 hover:text-white transition-colors tabular-nums"
             >
               {Math.round(scale * 100)}%
             </button>
             <button
+              type="button"
               onClick={handleZoomIn}
               disabled={scale >= 6}
               title="放大 (+)"
-              className="flex size-7 items-center justify-center rounded-full text-white/70 transition-all hover:bg-white/10 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
+              className="flex size-7 items-center justify-center rounded-full text-white/75 transition-colors duration-200 hover:bg-white/10 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
             >
               <ZoomIn className="size-3.5" strokeWidth={1.5} />
             </button>
           </div>
 
           <button
+            type="button"
             onClick={() => setDrawerOpen((prev) => !prev)}
             title={drawerOpen ? '收起详情 (I)' : '查看详情 (I)'}
-            className={`flex size-8 items-center justify-center rounded-full backdrop-blur-md border shadow-lg transition-all duration-200 ${
+            aria-label={drawerOpen ? '收起详情' : '查看详情'}
+            className={`flex size-8 items-center justify-center rounded-full border backdrop-blur-2xl transition-colors duration-200 ${
               drawerOpen
-                ? 'bg-white/20 text-white border-white/25 shadow-md scale-105'
-                : 'bg-black/40 text-white/70 border-white/10 hover:bg-black/70 hover:text-white hover:scale-105'
+                ? 'md:hidden border-white/20 bg-white/15 text-white'
+                : 'border-white/10 bg-black/35 text-white/80 hover:border-white/15 hover:bg-black/55 hover:text-white'
             }`}
           >
             <PanelRight className="size-4" strokeWidth={1.5} />
           </button>
 
           <button
+            type="button"
             onClick={() => window.open(currentItem.url, '_blank')}
             title="在新标签页打开原图"
-            className="flex size-8 items-center justify-center rounded-full bg-black/40 text-white/70 backdrop-blur-md border border-white/10 shadow-lg transition-all duration-200 hover:bg-black/70 hover:text-white hover:scale-105"
+            aria-label="在新标签页打开原图"
+            className="flex size-8 items-center justify-center rounded-full border border-white/10 bg-black/35 text-white/80 backdrop-blur-2xl transition-colors duration-200 hover:border-white/15 hover:bg-black/55 hover:text-white"
           >
             <ExternalLink className="size-3.5" strokeWidth={1.5} />
           </button>
 
           <button
+            type="button"
             onClick={handleRequestClose}
             title="关闭 (Esc)"
-            className="flex size-8 items-center justify-center rounded-full bg-black/40 text-white/70 backdrop-blur-md border border-white/10 shadow-lg transition-all duration-200 hover:bg-black/70 hover:text-white hover:scale-105"
+            aria-label="关闭"
+            className="flex size-8 items-center justify-center rounded-full border border-white/10 bg-black/35 text-white/80 backdrop-blur-2xl transition-colors duration-200 hover:border-white/15 hover:bg-black/55 hover:text-white"
           >
             <X className="size-4" strokeWidth={1.5} />
           </button>
@@ -957,7 +987,7 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
         <div
           ref={stageRef}
           onPointerDown={handleStagePointerDown}
-          className={`relative z-10 flex flex-1 min-h-0 min-w-0 w-full items-center justify-center p-0 overflow-hidden select-none ${
+          className={`group/photo-viewer relative z-10 flex flex-1 min-h-0 min-w-0 w-full items-center justify-center p-0 overflow-hidden select-none ${
             isDragging
               ? 'cursor-grabbing'
               : scale > 1
@@ -975,14 +1005,16 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
         >
           {currentIndex > 0 && (
             <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 handlePrevious();
               }}
               title="上一张 (←)"
-              className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 z-30 flex size-9 sm:size-10 items-center justify-center rounded-full bg-black/40 text-white/70 backdrop-blur-md border border-white/10 transition-all duration-200 hover:scale-110 hover:bg-black/80 hover:text-white shadow-2xl"
+              aria-label="上一张"
+              className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 z-30 flex size-8 sm:size-9 items-center justify-center rounded-full border border-white/10 bg-black/35 text-white/85 backdrop-blur-2xl transition-all duration-200 hover:border-white/15 hover:bg-black/55 hover:text-white sm:opacity-0 sm:group-hover/photo-viewer:opacity-100 focus-visible:opacity-100"
             >
-              <ChevronLeft className="size-5 sm:size-6" strokeWidth={1.5} />
+              <ChevronLeft className="size-5" strokeWidth={1.5} />
             </button>
           )}
 
@@ -1072,14 +1104,16 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
 
           {currentIndex < items.length - 1 && (
             <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 handleNext();
               }}
               title="下一张 (→)"
-              className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-30 flex size-9 sm:size-10 items-center justify-center rounded-full bg-black/40 text-white/70 backdrop-blur-md border border-white/10 transition-all duration-200 hover:scale-110 hover:bg-black/80 hover:text-white shadow-2xl"
+              aria-label="下一张"
+              className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-30 flex size-8 sm:size-9 items-center justify-center rounded-full border border-white/10 bg-black/35 text-white/85 backdrop-blur-2xl transition-all duration-200 hover:border-white/15 hover:bg-black/55 hover:text-white sm:opacity-0 sm:group-hover/photo-viewer:opacity-100 focus-visible:opacity-100"
             >
-              <ChevronRight className="size-5 sm:size-6" strokeWidth={1.5} />
+              <ChevronRight className="size-5" strokeWidth={1.5} />
             </button>
           )}
 

@@ -15,6 +15,14 @@ interface ThumbnailStripProps {
   accentHex?: string;
 }
 
+interface HoverPreviewState {
+  item: ImageItem;
+  src: string;
+  left: number;
+  bottomY: number;
+  aspectRatio: number;
+}
+
 export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
   items,
   currentIndex,
@@ -30,6 +38,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
   const [containerWidth, setContainerWidth] = useState(1200);
   const [isMobile, setIsMobile] = useState(false);
   const [failedThumbUrls, setFailedThumbUrls] = useState<Set<string>>(() => new Set());
+  const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(null);
   const recordedThumbUrlsRef = useRef<Set<string>>(new Set());
   const prefetchCancelRef = useRef<(() => void) | null>(null);
 
@@ -58,7 +67,6 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
       const item = items[i];
       const ratio =
         item.width && item.height ? Number((item.width / item.height).toFixed(3)) : 1.33;
-      // 限制最小与最大比例，防止极端长条影响轨道视觉
       const clampedRatio = Math.max(0.5, Math.min(2.5, ratio));
       const w = Math.round(thumbnailHeight * clampedRatio);
       widths.push(w);
@@ -69,7 +77,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
     return { offsets, widths, totalWidth: currentLeft };
   }, [items, thumbnailHeight]);
 
-  // 2. 虚拟化可视窗口计算：二分查找 O(log N) 定位首尾可见索引，彻底避免长列表全量遍历
+  // 2. 虚拟化可视窗口计算：二分查找 O(log N) 定位首尾可见索引
   const visibleItems = useMemo(() => {
     const len = items.length;
     if (len === 0) return [];
@@ -78,7 +86,6 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
     const minX = scrollLeft - buffer;
     const maxX = scrollLeft + containerWidth + buffer;
 
-    // 二分查找第一个 right >= minX 的元素
     let lo = 0;
     let hi = len - 1;
     let startIdx = len;
@@ -105,6 +112,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
   // 3. 监听滚动位置，使用 requestAnimationFrame 节流；临近底栏右端时自动续加载下一批
   const rAFRef = useRef<number | null>(null);
   const handleScroll = useCallback(() => {
+    setHoverPreview(null);
     if (rAFRef.current) return;
     rAFRef.current = requestAnimationFrame(() => {
       if (scrollRef.current) {
@@ -153,7 +161,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
     };
   }, [currentIndex, offsets, widths, items.length]);
 
-  // 5. 鼠标滚轮转横向滚动（rAF 批量平滑提交，彻底消除卡顿与重绘风暴）
+  // 5. 鼠标滚轮转横向滚动（rAF 批量平滑提交）
   useEffect(() => {
     const container = scrollRef.current;
     if (!container) return;
@@ -184,20 +192,64 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
 
   if (!items || items.length === 0) return null;
 
+  const previewWidth = 260;
+
   return (
     <div
-      className="relative z-30 flex h-12 sm:h-16 w-full shrink-0 items-center border-t border-white/10 bg-black/30 backdrop-blur-xl select-none pointer-events-auto"
+      onPointerLeave={() => setHoverPreview(null)}
+      className="relative z-30 flex h-12 sm:h-16 w-full shrink-0 items-center backdrop-blur-2xl select-none pointer-events-auto"
       style={{
-        boxShadow: `0 -8px 32px rgba(${accentRgb}, 0.08), 0 -4px 16px rgba(${accentRgb}, 0.06), 0 -2px 8px rgba(0, 0, 0, 0.4)`,
+        backgroundImage:
+          'linear-gradient(to top, rgba(20, 20, 24, 0.56), rgba(24, 24, 28, 0.44))',
+        boxShadow: `0 -8px 32px rgba(${accentRgb}, 0.08), 0 -4px 16px rgba(${accentRgb}, 0.06), 0 -2px 8px rgba(0, 0, 0, 0.14)`,
       }}
     >
-      {/* 顶部微光与主色内发光渐变层 */}
+      {/* 向上主色微光层 */}
       <div
+        aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0 transition-opacity duration-700"
         style={{
-          background: `linear-gradient(to top, rgba(${accentRgb}, 0.08), transparent)`,
+          background: `linear-gradient(to top, rgba(${accentRgb}, 0.06), transparent)`,
         }}
       />
+
+      {/* 桌面端悬停高清预览小窗（对齐 Afilmory GalleryThumbnail HoverCard） */}
+      {!isMobile && hoverPreview && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed z-50 overflow-hidden bg-[#18181b]"
+          style={{
+            left: `${hoverPreview.left}px`,
+            bottom: `${hoverPreview.bottomY}px`,
+            width: `${previewWidth}px`,
+            boxShadow: `0 -6px 28px rgba(${accentRgb}, 0.28), 0 8px 24px rgba(0, 0, 0, 0.45)`,
+          }}
+        >
+          <div
+            className="relative w-full overflow-hidden"
+            style={{
+              aspectRatio: String(Math.max(0.65, Math.min(2.1, hoverPreview.aspectRatio))),
+              maxHeight: '220px',
+            }}
+          >
+            <img
+              src={hoverPreview.src}
+              alt=""
+              className="h-full w-full object-cover"
+            />
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pt-6 pb-2.5">
+              <div className="truncate text-xs font-medium text-white">
+                {hoverPreview.item.fileName}
+              </div>
+              {hoverPreview.item.timestamp ? (
+                <div className="mt-0.5 text-[11px] text-white/75 tabular-nums">
+                  {new Date(hoverPreview.item.timestamp).toLocaleDateString('zh-CN')}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 高性能虚拟化横向滚动轨道 */}
       <div
@@ -206,7 +258,6 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
         className="relative z-10 h-full w-full overflow-x-auto overflow-y-hidden scrollbar-none transform-gpu"
         style={{ contain: 'paint layout' }}
       >
-        {/* 全宽占位容器（撑开原生滚动条尺寸） */}
         <div
           style={{
             width: `${totalWidth}px`,
@@ -218,6 +269,8 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
             const isActive = idx === currentIndex;
             const useThumb = Boolean(item.thumbnailUrl && !failedThumbUrls.has(item.thumbnailUrl));
             const stripSrc = useThumb ? item.thumbnailUrl! : item.url;
+            const itemAspectRatio =
+              item.width && item.height ? item.width / item.height : 1.33;
 
             return (
               <div
@@ -236,6 +289,23 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
                   onPointerEnter={(e) => {
                     const imgEl = e.currentTarget.querySelector('img');
                     if (imgEl) extractBackdropFromImageElement(imgEl, item.url);
+                    if (!isMobile && e.pointerType === 'mouse') {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const trackRect = scrollRef.current?.getBoundingClientRect();
+                      const minLeft = (trackRect?.left ?? 0) + 12;
+                      const maxLeft = (trackRect?.right ?? window.innerWidth) - previewWidth - 12;
+                      const clampedLeft = Math.max(
+                        minLeft,
+                        Math.min(rect.left + rect.width / 2 - previewWidth / 2, maxLeft)
+                      );
+                      setHoverPreview({
+                        item,
+                        src: stripSrc,
+                        left: clampedLeft,
+                        bottomY: window.innerHeight - rect.top,
+                        aspectRatio: itemAspectRatio,
+                      });
+                    }
                   }}
                   onPointerDown={(e) => {
                     if (e.button !== 0 || e.pointerType === 'touch') return;
@@ -251,9 +321,11 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
                   onPointerCancel={() => {
                     prefetchCancelRef.current?.();
                     prefetchCancelRef.current = null;
+                    setHoverPreview(null);
                   }}
                   onClick={(e) => {
                     prefetchCancelRef.current = null;
+                    setHoverPreview(null);
                     const imgEl = e.currentTarget.querySelector('img');
                     if (imgEl) extractBackdropFromImageElement(imgEl, item.url);
                     onSelectIndex(idx);
@@ -261,14 +333,15 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
                   style={{
                     width: '100%',
                     height: '100%',
-                    borderColor: isActive ? accentHex : undefined,
-                    boxShadow: isActive ? `0 0 20px rgba(${accentRgb}, 0.35)` : undefined,
+                    boxShadow: isActive
+                      ? `0 0 20px rgba(${accentRgb}, 0.28), inset 0 0 0 1.5px ${accentHex}`
+                      : undefined,
                   }}
                   title={item.fileName}
-                  className={`group relative h-full w-full overflow-hidden transition-all duration-200 bg-white/[0.03] ${
+                  className={`group relative h-full w-full overflow-hidden bg-white/[0.03] transition-all duration-200 ${
                     isActive
-                      ? 'z-10 scale-[1.03] opacity-100 border-y-2 border-x-2'
-                      : 'opacity-85 hover:opacity-100 border-r border-white/10'
+                      ? 'z-10 scale-[1.08] grayscale-0 opacity-100'
+                      : 'grayscale opacity-80 hover:grayscale-0 hover:opacity-100'
                   }`}
                 >
                   <img
@@ -292,7 +365,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
                         });
                       }
                     }}
-                    className="h-full w-full object-cover pointer-events-none select-none transition-transform duration-300 group-hover:scale-105"
+                    className="h-full w-full object-cover pointer-events-none select-none"
                   />
                 </button>
               </div>
