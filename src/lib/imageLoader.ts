@@ -14,6 +14,7 @@ const MAX_CACHE_SIZE = 15;
 const blobUrlCache = new Map<string, string>();
 const loadedUrlSet = new Set<string>();
 const noCorsOrigins = new Set<string>();
+const activeWarmUrls = new Set<string>();
 
 function getUrlOrigin(url: string): string | null {
   if (typeof window === 'undefined') return null;
@@ -273,6 +274,104 @@ export function prefetchImageBlob(url?: string): () => void {
         }
       }, 50);
     }
+  };
+}
+
+/**
+ * 空闲期低优先级预热缩略图进浏览器缓存，不抢占当前主图带宽
+ */
+export function warmThumbnailInBackground(url?: string): () => void {
+  if (!url || typeof Image === 'undefined') return () => {};
+  if (isImageUrlLoaded(url) || activeWarmUrls.has(url)) return () => {};
+
+  activeWarmUrls.add(url);
+  const img = new Image();
+  img.decoding = 'async';
+  img.fetchPriority = 'low';
+
+  let cancelled = false;
+  const cleanup = () => {
+    activeWarmUrls.delete(url);
+    img.onload = null;
+    img.onerror = null;
+  };
+
+  img.onload = () => {
+    cleanup();
+    if (!cancelled) {
+      markImageUrlLoaded(url);
+    }
+  };
+
+  img.onerror = () => {
+    cleanup();
+  };
+
+  img.src = url;
+
+  return () => {
+    if (cancelled) return;
+    cancelled = true;
+    cleanup();
+  };
+}
+
+/**
+ * 空闲期低优先级预热邻近原图进内存 Blob 缓存（使用 fetch priority: 'low' 避免阻塞当前主图）
+ */
+export function warmImageBlobInBackground(url?: string): () => void {
+  if (!url || typeof window === 'undefined') return () => {};
+  if (blobUrlCache.has(url) || inFlightRequests.has(url) || activeWarmUrls.has(url)) {
+    return () => {};
+  }
+
+  // 若该域名已知不支持 CORS，静默降级为低优先级 <img> 预热浏览器缓存
+  if (isNoCorsOrigin(url)) {
+    return warmThumbnailInBackground(url);
+  }
+
+  activeWarmUrls.add(url);
+  const controller = new AbortController();
+  let cancelled = false;
+  let fallbackCancel: (() => void) | null = null;
+
+  const init: RequestInit & { priority?: 'low' | 'high' | 'auto' } = {
+    signal: controller.signal,
+    priority: 'low',
+    mode: 'cors',
+  };
+
+  fetch(url, init)
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.blob();
+    })
+    .then((blob) => {
+      activeWarmUrls.delete(url);
+      if (cancelled || !blob || blob.size === 0) return;
+      if (!blobUrlCache.has(url)) {
+        const blobUrl = URL.createObjectURL(blob);
+        setCachedBlobUrl(url, blobUrl);
+      }
+      markImageUrlLoaded(url);
+    })
+    .catch((err) => {
+      activeWarmUrls.delete(url);
+      if (cancelled || err?.name === 'AbortError') return;
+      // 跨域未开放 CORS 时记录并降级为低优先级 Image 预热
+      const origin = getUrlOrigin(url);
+      if (origin) {
+        noCorsOrigins.add(origin);
+      }
+      fallbackCancel = warmThumbnailInBackground(url);
+    });
+
+  return () => {
+    if (cancelled) return;
+    cancelled = true;
+    activeWarmUrls.delete(url);
+    controller.abort();
+    fallbackCancel?.();
   };
 }
 

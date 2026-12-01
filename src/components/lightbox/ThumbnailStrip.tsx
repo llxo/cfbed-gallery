@@ -353,6 +353,8 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
                     src={stripSrc}
                     alt={item.fileName}
                     loading="lazy"
+                    decoding="async"
+                    fetchPriority={isActive ? undefined : 'low'}
                     draggable={false}
                     onLoad={() => {
                       if (useThumb && item.thumbnailUrl && !recordedThumbUrlsRef.current.has(item.thumbnailUrl)) {

@@ -14,6 +14,8 @@ import {
   isNoCorsOrigin,
   LightboxImageLoader,
   markImageUrlLoaded,
+  warmImageBlobInBackground,
+  warmThumbnailInBackground,
 } from '@/lib/imageLoader';
 import { recordThumbnailFallback, recordThumbnailRequest } from '@/lib/thumbnail';
 import { DetailDrawer } from './DetailDrawer';
@@ -109,6 +111,7 @@ interface LightboxSlideImageProps {
   isCurrent: boolean;
   loadingIndicatorRef: React.RefObject<LoadingIndicatorRef | null>;
   onHighResReady?: (photoId: string, originalUrl: string, readableSrc: string) => void;
+  onCurrentHighResLoaded?: (photoId: string) => void;
   frameRef?: React.Ref<HTMLDivElement>;
   style?: React.CSSProperties;
   onDoubleClick?: React.MouseEventHandler<HTMLDivElement>;
@@ -121,6 +124,7 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
     isCurrent,
     loadingIndicatorRef,
     onHighResReady,
+    onCurrentHighResLoaded,
     frameRef,
     style,
     onDoubleClick,
@@ -244,6 +248,13 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
       };
     }, [isCurrent, item.id, item.url, hasThumbnail, loadingIndicatorRef, onHighResReady]);
 
+    // 当前张高清图已就绪（含命中缓存或刚解码完成）时通知灯箱，触发空闲期邻近预热
+    useEffect(() => {
+      if (isCurrent && highResLoaded) {
+        onCurrentHighResLoaded?.(item.id);
+      }
+    }, [isCurrent, highResLoaded, item.id, onCurrentHighResLoaded]);
+
     const immediateUrl =
       getCachedBlobUrl(item.url) || (!hasThumbnail && isImageUrlLoaded(item.url) ? item.url : null);
 
@@ -261,12 +272,13 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
         className="relative h-full w-full select-none pointer-events-auto transform-gpu"
         style={style}
       >
-        {/* 缩略图预览层（Afilmory 渐进加载基座：直接渲染已缓存缩略图，零白屏/黑屏等待） */}
+        {/* 缩略图预览层（当前主图 high 优先抢占带宽，两侧非当前滑块 low 让路） */}
         {hasThumbnail && (
           <img
             src={item.thumbnailUrl}
             alt={item.fileName}
             draggable={false}
+            fetchPriority={isCurrent ? 'high' : 'low'}
             onLoad={() => {
               markImageUrlLoaded(item.thumbnailUrl);
               if (item.thumbnailUrl && recordedPreviewRef.current !== item.thumbnailUrl) {
@@ -298,6 +310,7 @@ const LightboxSlideImage: React.FC<LightboxSlideImageProps> = React.memo(
             src={highResSrc}
             alt={item.fileName}
             draggable={false}
+            fetchPriority={isCurrent ? 'high' : 'low'}
             onLoad={() => {
               markImageUrlLoaded(item.url);
               setHighResLoaded(true);
@@ -364,6 +377,7 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
   onIndexChange,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [readyHighResPhotoId, setReadyHighResPhotoId] = useState<string | null>(null);
 
   // 双缓冲流光交叉溶解背景状态 (Buffer A / Buffer B)
   const [bufferA, setBufferA] = useState<string | null>(initialBackdrop?.backdropUrl || null);
@@ -648,6 +662,62 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
       onLoadMore?.();
     }
   }, [currentIndex, items.length, hasMore, loadingMore, onLoadMore]);
+
+  // 空闲期邻近预热：当前张高清图就绪后，低优先级静默预取 ±1 原图进内存 Blob，以及 ±4 缩略图进浏览器缓存
+  const handleCurrentHighResLoaded = useCallback((photoId: string) => {
+    setReadyHighResPhotoId(photoId);
+  }, []);
+
+  useEffect(() => {
+    if (!currentItem || readyHighResPhotoId !== currentItem.id) return;
+
+    const cancels: Array<() => void> = [];
+    let idleId: number | null = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const startWarmup = () => {
+      // 1. 优先低优先级预取下一页、上一页原图进内存 Blob 缓存
+      const neighborOffsets = [1, -1];
+      for (const offset of neighborOffsets) {
+        const target = items[currentIndex + offset];
+        if (target?.url) {
+          cancels.push(warmImageBlobInBackground(target.url));
+        }
+      }
+
+      // 2. 静默低优先级预热 ±4 张缩略图（仅在开启缩略图时执行，避免额外下载远端多张大原图）
+      const thumbOffsets = [1, -1, 2, -2, 3, -3, 4, -4];
+      for (const offset of thumbOffsets) {
+        const target = items[currentIndex + offset];
+        if (target?.thumbnailUrl) {
+          cancels.push(warmThumbnailInBackground(target.thumbnailUrl));
+        }
+      }
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(startWarmup, { timeout: 600 });
+    } else {
+      timerId = setTimeout(startWarmup, 180);
+    }
+
+    return () => {
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      for (const cancel of cancels) {
+        cancel();
+      }
+    };
+  }, [currentIndex, currentItem, items, readyHighResPhotoId]);
 
   const handleRequestCloseRef = useRef(handleRequestClose);
   handleRequestCloseRef.current = handleRequestClose;
@@ -1058,6 +1128,7 @@ const LightboxModalContent: React.FC<LightboxModalProps> = ({
                       isCurrent={isCurrent}
                       loadingIndicatorRef={loadingIndicatorRef}
                       onHighResReady={handleHighResReady}
+                      onCurrentHighResLoaded={isCurrent ? handleCurrentHighResLoaded : undefined}
                       frameRef={isCurrent ? imageRef : undefined}
                       onDoubleClick={isCurrent ? handleDoubleClick : undefined}
                       onClick={(e) => {
