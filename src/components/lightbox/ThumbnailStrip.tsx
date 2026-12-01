@@ -24,6 +24,8 @@ interface HoverPreviewState {
   aspectRatio: number;
 }
 
+const PREVIEW_WIDTH = 260;
+
 export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
   items,
   currentIndex,
@@ -42,6 +44,8 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
   const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(null);
   const recordedThumbUrlsRef = useRef<Set<string>>(new Set());
   const prefetchCancelRef = useRef<(() => void) | null>(null);
+  const pointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 视口尺寸监听
   useEffect(() => {
@@ -110,15 +114,93 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
     return visible;
   }, [items, offsets, widths, scrollLeft, containerWidth]);
 
-  // 3. 监听滚动位置，使用 requestAnimationFrame 节流；临近底栏右端时自动续加载下一批
+  // 桌面端悬停预览定位计算与自动追踪（点击跳转/滚轮滚动后鼠标静止也能立刻命中新图）
+  const showHoverPreviewForButton = useCallback(
+    (btn: HTMLButtonElement | null) => {
+      if (isMobile || !btn) {
+        setHoverPreview(null);
+        return;
+      }
+
+      const rawIdx = btn.dataset.stripIndex;
+      const idx = rawIdx !== undefined ? Number(rawIdx) : -1;
+      const item = idx >= 0 && idx < items.length ? items[idx] : null;
+      if (!item) {
+        setHoverPreview(null);
+        return;
+      }
+
+      const useThumb = Boolean(item.thumbnailUrl && !failedThumbUrls.has(item.thumbnailUrl));
+      const stripSrc = useThumb ? item.thumbnailUrl! : item.url;
+      const itemAspectRatio = item.width && item.height ? item.width / item.height : 1.33;
+
+      const rect = btn.getBoundingClientRect();
+      const trackRect = scrollRef.current?.getBoundingClientRect();
+      const minLeft = (trackRect?.left ?? 0) + 12;
+      const maxLeft = (trackRect?.right ?? window.innerWidth) - PREVIEW_WIDTH - 12;
+      const clampedLeft = Math.max(
+        minLeft,
+        Math.min(rect.left + rect.width / 2 - PREVIEW_WIDTH / 2, maxLeft)
+      );
+      const bottomY = window.innerHeight - rect.top;
+
+      setHoverPreview((prev) => {
+        if (
+          prev &&
+          prev.item.id === item.id &&
+          prev.src === stripSrc &&
+          Math.abs(prev.left - clampedLeft) < 1 &&
+          Math.abs(prev.bottomY - bottomY) < 1
+        ) {
+          return prev;
+        }
+        return {
+          item,
+          src: stripSrc,
+          left: clampedLeft,
+          bottomY,
+          aspectRatio: itemAspectRatio,
+        };
+      });
+    },
+    [isMobile, items, failedThumbUrls]
+  );
+
+  const syncHoverPreviewUnderPointer = useCallback(() => {
+    if (isMobile || !pointerPosRef.current || typeof document === 'undefined') return;
+    const { x, y } = pointerPosRef.current;
+    const targetEl = document.elementFromPoint(x, y);
+    const btn = targetEl?.closest?.('[data-strip-index]') as HTMLButtonElement | null;
+    showHoverPreviewForButton(btn);
+  }, [isMobile, showHoverPreviewForButton]);
+
+  const syncHoverPreviewRef = useRef(syncHoverPreviewUnderPointer);
+  syncHoverPreviewRef.current = syncHoverPreviewUnderPointer;
+
+  useEffect(() => {
+    return () => {
+      if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current);
+      if (rAFRef.current) cancelAnimationFrame(rAFRef.current);
+    };
+  }, []);
+
+  // 3. 监听滚动位置，使用 requestAnimationFrame 节流；滚动期间与停稳后自动重命中光标正下方的缩略图
   const rAFRef = useRef<number | null>(null);
   const handleScroll = useCallback(() => {
-    setHoverPreview(null);
+    if (scrollEndTimerRef.current) {
+      clearTimeout(scrollEndTimerRef.current);
+    }
+    scrollEndTimerRef.current = setTimeout(() => {
+      scrollEndTimerRef.current = null;
+      syncHoverPreviewRef.current();
+    }, 100);
+
     if (rAFRef.current) return;
     rAFRef.current = requestAnimationFrame(() => {
       if (scrollRef.current) {
         setScrollLeft(scrollRef.current.scrollLeft);
       }
+      syncHoverPreviewRef.current();
       rAFRef.current = null;
     });
   }, []);
@@ -193,11 +275,21 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
 
   if (!items || items.length === 0) return null;
 
-  const previewWidth = 260;
-
   return (
     <div
-      onPointerLeave={() => setHoverPreview(null)}
+      onPointerMove={(e) => {
+        if (!isMobile && e.pointerType === 'mouse') {
+          pointerPosRef.current = { x: e.clientX, y: e.clientY };
+        }
+      }}
+      onPointerLeave={() => {
+        pointerPosRef.current = null;
+        if (scrollEndTimerRef.current) {
+          clearTimeout(scrollEndTimerRef.current);
+          scrollEndTimerRef.current = null;
+        }
+        setHoverPreview(null);
+      }}
       className="relative z-30 flex h-12 sm:h-16 w-full shrink-0 items-center backdrop-blur-2xl select-none pointer-events-auto"
       style={{
         backgroundImage:
@@ -225,7 +317,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
             style={{
               left: `${hoverPreview.left}px`,
               bottom: `${hoverPreview.bottomY}px`,
-              width: `${previewWidth}px`,
+              width: `${PREVIEW_WIDTH}px`,
               boxShadow: `0 -6px 28px rgba(${accentRgb}, 0.28), 0 8px 24px rgba(0, 0, 0, 0.45)`,
             }}
           >
@@ -274,8 +366,6 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
             const isActive = idx === currentIndex;
             const useThumb = Boolean(item.thumbnailUrl && !failedThumbUrls.has(item.thumbnailUrl));
             const stripSrc = useThumb ? item.thumbnailUrl! : item.url;
-            const itemAspectRatio =
-              item.width && item.height ? item.width / item.height : 1.33;
 
             return (
               <div
@@ -291,29 +381,18 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
                 <button
                   type="button"
                   data-strip-photo-id={item.id}
+                  data-strip-index={idx}
                   onPointerEnter={(e) => {
                     const imgEl = e.currentTarget.querySelector('img');
                     if (imgEl) extractBackdropFromImageElement(imgEl, item.url);
                     if (!isMobile && e.pointerType === 'mouse') {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const trackRect = scrollRef.current?.getBoundingClientRect();
-                      const minLeft = (trackRect?.left ?? 0) + 12;
-                      const maxLeft = (trackRect?.right ?? window.innerWidth) - previewWidth - 12;
-                      const clampedLeft = Math.max(
-                        minLeft,
-                        Math.min(rect.left + rect.width / 2 - previewWidth / 2, maxLeft)
-                      );
-                      setHoverPreview({
-                        item,
-                        src: stripSrc,
-                        left: clampedLeft,
-                        bottomY: window.innerHeight - rect.top,
-                        aspectRatio: itemAspectRatio,
-                      });
+                      pointerPosRef.current = { x: e.clientX, y: e.clientY };
+                      showHoverPreviewForButton(e.currentTarget);
                     }
                   }}
                   onPointerDown={(e) => {
                     if (e.button !== 0 || e.pointerType === 'touch') return;
+                    pointerPosRef.current = { x: e.clientX, y: e.clientY };
                     const imgEl = e.currentTarget.querySelector('img');
                     if (imgEl) extractBackdropFromImageElement(imgEl, item.url);
                     prefetchCancelRef.current?.();
@@ -326,14 +405,17 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = memo(({
                   onPointerCancel={() => {
                     prefetchCancelRef.current?.();
                     prefetchCancelRef.current = null;
+                    pointerPosRef.current = null;
                     setHoverPreview(null);
                   }}
                   onClick={(e) => {
                     prefetchCancelRef.current = null;
-                    setHoverPreview(null);
                     const imgEl = e.currentTarget.querySelector('img');
                     if (imgEl) extractBackdropFromImageElement(imgEl, item.url);
                     onSelectIndex(idx);
+                    requestAnimationFrame(() => {
+                      syncHoverPreviewRef.current();
+                    });
                   }}
                   style={{
                     width: '100%',
